@@ -4,17 +4,17 @@
 
 # FairyReport 🧚‍♂️
 
-**本地优先的智能长报告工作台 & 零 Key 国产 MCP 工具链**  
-*专为治好大模型写万字报告/可研/标书/研报的两大顽疾：**跨章节数字打架** 与 **Word 排版灾难***
+**本地优先的智能工程咨询报告工作台 & 零 Key 国产 MCP 工具链**  
+*北京新纪元建投数智科技有限公司研发团队自主研发 · 面向中国工程咨询协会及全行业公益开放共享（MIT 开源协议）*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Desktop-Tauri_2_%2B_Vue_3-24c8db.svg)](desktop/)
 [![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-斐语报告-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.6.5_免安装-success.svg)](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5)
+[![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.6.5_免安装-success.svg)](https://101.42.9.223/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**🚀 Gitee 国内镜像**](https://gitee.com/atalanta0505/FairyReport) | [**📄 直接预览导出的 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 官方网站与在线手册**](https://101.42.9.223/) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**🚀 Gitee 国内镜像**](https://gitee.com/atalanta0505/FairyReport) | [**📄 直接预览 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
 
 </div>
 
@@ -117,6 +117,7 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 | 下载渠道 | 获取方式 | 说明 | 包体大小 |
 | :--- | :--- | :--- | :---: |
+| **🌐 官方网站下载页（HTTPS）** | [https://101.42.9.223/download](https://101.42.9.223/download) | 图文指引、样稿预览与 SHA-256 校验码 | `407 MB` |
 | **📦 GitHub Releases（推荐直链）** | [下载 FairyReport v1.6.5 便携包](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | 官方 HTTPS 通道，附完整 SHA-256 校验值 | `407 MB` |
 | **⚡ 夸克网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.5-Windows-x64.zip](https://pan.quark.cn/s/e5c9d5a33c8c) | 免提取码 | `407 MB` |
 | **☁️ 百度网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.5-Windows-x64.zip](https://pan.baidu.com/s/1IroAZAqSjjhP2hbhPoI7ZA?pwd=t8ii) | 提取码：`t8ii` | `407 MB` |
@@ -252,4 +253,4 @@ powershell -NoProfile -File scripts\verify.ps1
 
 ## 📄 开源许可证
 
-本项目基于 [MIT License](LICENSE) 开源。如果 FairyReport 帮你省下了核对跨章数据和调整 Word 三线表的时间，欢迎点亮一颗 **Star ⭐** 支持我们！
+本项目由 **北京新纪元建投数智科技有限公司研发团队** 自主研发并基于 [MIT License](LICENSE) 作为公益项目面向工程咨询行业免费开源共享。官方网站与版本更新详见 [https://101.42.9.223/](https://101.42.9.223/)，欢迎全行业同仁免费使用与交流指正！

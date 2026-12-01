@@ -1,6 +1,6 @@
 # FairyReport MCP Server 纯国产客户端接入指南
 
-**FairyReport MCP Server** 将桌面工作台的四大核心专业能力封装为标准 **Model Context Protocol (MCP)** 工具，支持无缝挂载至国内直连的主流桌面 AI 客户端（**Cherry Studio、Trae 国内版、阿里 Qoder / 千问桌面端、腾讯 WorkBuddy、豆包电脑版** 等），**全程无需外网、无需额外大模型 API Key**。
+**FairyReport MCP Server**（北京新纪元建投数智科技有限公司研发团队面向工程咨询行业公益开源，官网：`https://101.42.9.223/`）将桌面工作台的四大核心专业能力封装为标准 **Model Context Protocol (MCP)** 工具，支持无缝挂载至国内直连的主流桌面 AI 客户端（**Cherry Studio、腾讯 WorkBuddy、豆包电脑版、阿里千问桌面端 / Qoder、Trae 国内版** 等），**全程无需外网、无需额外大模型 API Key**。
 
 > [!TIP]
 > **零额外 API Key 设计（Host-LLM Mode）**

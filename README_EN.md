@@ -4,17 +4,17 @@
 
 # FairyReport 🧚‍♂️
 
-**Local-First Long-Form Consulting & Engineering Report Workbench + Zero-Key MCP Server**  
-*Deterministic Cross-Chapter Numerical Consistency Verification + Publication-Grade Three-Line-Table DOCX Compilation*
+**Local-First Structured Consulting & Engineering Report Workbench + Zero-Key MCP Server**  
+*Developed by Beijing New Era Jiantou Digital Intelligence Technology Co., Ltd. R&D Team · Open-Sourced as a Public-Interest Tool for the Engineering Consulting Industry (MIT License)*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Desktop-Tauri_2_%2B_Vue_3-24c8db.svg)](desktop/)
 [![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-FairyReport-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.5-success.svg)](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5)
+[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.5-success.svg)](https://101.42.9.223/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://101.42.9.223/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**🚀 Gitee Mirror**](https://gitee.com/atalanta0505/FairyReport) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
 
 </div>
 
