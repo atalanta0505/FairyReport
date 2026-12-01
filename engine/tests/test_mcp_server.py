@@ -232,3 +232,38 @@ def test_ingest_project_materials_supports_directory_scan(tmp_path: Path):
     )
     assert empty_res["status"] == "error"
     assert empty_res["ingested_files"] == 0
+
+
+def test_pyproject_decouples_optional_rag_and_avoids_bare_ip():
+    """核心 MCP 依赖与重型 [rag] 依赖解耦，且 pyproject 元数据不含裸 IP 链接。"""
+    import tomllib
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = data["project"]["dependencies"]
+    opt_rag = data["project"]["optional-dependencies"]["rag"]
+
+    assert not any(d.startswith(("chromadb", "fastembed")) for d in deps)
+    assert any(d.startswith("chromadb") for d in opt_rag)
+    assert any(d.startswith("fastembed") for d in opt_rag)
+    assert "101.42.9.223" not in str(data["project"].get("urls", {}))
+
+
+def test_ingest_project_materials_graceful_when_rag_optional_missing(
+    tmp_path: Path, monkeypatch
+):
+    """轻量 MCP 环境缺少 [rag] 扩展时，ingest 返回友好提示而不崩溃。"""
+    import engine.mcp_server as mcp_mod
+
+    sample = tmp_path / "demo.md"
+    sample.write_text("模拟底稿：总投资 12000 万元。", encoding="utf-8")
+
+    def _raise_missing(*args, **kwargs):
+        raise ImportError('缺少 [rag] 依赖，请安装 fairyreport-mcp[rag]')
+
+    monkeypatch.setattr(mcp_mod.ProjectVectorStore, "get", _raise_missing)
+    res = ingest_project_materials(project="test_no_rag", file_paths=[str(sample)])
+    assert res["status"] == "error"
+    assert "fairyreport-mcp[rag]" in res.get("error", "")
+    assert res["ingested_files"] == 0

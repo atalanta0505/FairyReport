@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
   "name": "io.github.atalanta0505/fairyreport-mcp",
-  "description": "Local-first structured consulting & engineering report MCP server: 15 authoritative report blueprints, 3-source RAG (local materials + standards + web), cross-chapter numerical consistency verification, and publication-grade three-line-table DOCX export.",
+  "description": "Local-first structured consulting & long-form report MCP server: 15 report blueprints, multi-source RAG (local materials + authoritative web + extensible standards KB), deterministic cross-chapter numerical consistency verification, and publication-grade three-line-table DOCX export.",
   "status": "active",
   "repository": {
     "url": "https://github.com/atalanta0505/FairyReport",

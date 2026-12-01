@@ -29,8 +29,6 @@ dependencies = [
     "pydantic>=2.8.0",
     "pydantic-settings>=2.4.0",
     "sqlalchemy>=2.0.0",
-    "fastembed>=0.3.0",
-    "chromadb>=0.5.0",
     "openai>=1.40.0",
     "python-docx>=1.1.0",
     "docx2txt>=0.8",
@@ -43,8 +41,14 @@ dependencies = [
     "mcp>=1.6.0",
 ]
 
+[project.optional-dependencies]
+rag = [
+    "fastembed>=0.3.0",
+    "chromadb>=0.5.0",
+]
+
 [project.urls]
-Homepage = "http://101.42.9.223/"
+Homepage = "https://github.com/atalanta0505/FairyReport"
 Repository = "https://github.com/atalanta0505/FairyReport"
 Issues = "https://github.com/atalanta0505/FairyReport/issues"
 

@@ -1,15 +1,15 @@
 """
-FairyReport MCP Server — 本地优先的工程咨询、投资立项与智库报告 MCP 工具链。
+FairyReport MCP Server — 本地优先的工程咨询、投资立项与长篇专业报告 MCP 工具链。
 
 核心设计（零 API Key 宿主驱动模式 / Host-LLM Mode）：
-- 宿主客户端（Cherry Studio、Claude Desktop / Cowork、Cursor、Trae、OpenClaw、Antigravity 等）
+- 宿主客户端（Cherry Studio、Trae 国内版、阿里 Qoder、腾讯 WorkBuddy、豆包电脑版等支持标准 MCP 协议的客户端）
   自带大模型负责推理与撰文；
 - FairyReport MCP Server 提供通用聊天 Agent 缺失的四大确定性专业能力：
   1. 15 类权威工程与咨询报告标准大纲蓝图、写作顺序与三线表规范（list_report_templates / get_report_blueprint）
-  2. 本地多格式工程底稿（PDF/Word/Excel/TXT）向量建库与三源深度 RAG 检索（ingest_project_materials / retrieve_report_evidence）
+  2. 本地多格式工程底稿（PDF/Word/Excel/TXT）向量建库与多源检索（本地底稿【源】+ 权威联网【网】，可扩展本地行业标准向量库【标】）（ingest_project_materials / retrieve_report_evidence）
   3. 跨章节核心工程经济指标（总投资、用地、建筑面积、工期、IRR、营业收入）与引用溯源自洽核验（verify_report_consistency）
   4. 出版级工程咨询 Word (.docx) 编译导出（含封面、目录、标准三线表、多级标题防粘连、文末自动编号参考文献）（export_consulting_docx）
-- 可选增强：若环境变量配置了 DEEPSEEK_API_KEY（或 OPENAI_API_KEY），还可通过 draft_chapter_with_engine
+- 可选增强：若环境变量配置了 DEEPSEEK_API_KEY（或其他兼容协议密钥），还可通过 draft_chapter_with_engine
   将超长单章生成卸载给本地引擎配置的模型。
 
 启动方式：
@@ -69,8 +69,8 @@ from .app.writing.writer import (
 db_module.create_tables()
 
 _INSTRUCTIONS = (
-    "FairyReport MCP Server 提供 15 类专业工程咨询与智库报告的标准大纲蓝图、"
-    "本地工程底稿向量建库、三源深度 RAG 检索（底稿【源】+ 国标【标】+ 权威联网【网】）、"
+    "FairyReport MCP Server 提供 15 类专业工程咨询与研究报告的标准大纲蓝图、"
+    "本地工程底稿向量建库、多源证据检索（本地底稿【源】+ 权威联网【网】，并支持扩展本地行业标准向量库【标】）、"
     "跨章节工程经济指标自洽性核验以及出版级三线表 Word (.docx) 导出能力。"
     "推荐按以下五步工作流调用工具：1. list_report_templates / get_report_blueprint 获取标准大纲与写作规范 -> "
     "2. ingest_project_materials 导入本地底稿（如有） -> "
@@ -280,8 +280,19 @@ def ingest_project_materials(
     session = next(session_gen)
     try:
         proj = _ensure_project_record(session, project_name)
-        store = ProjectVectorStore.get(project_name, settings.vector_dir(project_name))
-        embedder = get_embedder()
+        try:
+            store = ProjectVectorStore.get(project_name, settings.vector_dir(project_name))
+            embedder = get_embedder()
+        except ImportError as exc:
+            return {
+                "status": "error",
+                "project": project_name,
+                "ingested_files": 0,
+                "total_files": len(target_files) + len(pre_errors),
+                "total_vector_chunks": 0,
+                "error": str(exc),
+                "results": pre_errors,
+            }
         dest_dir = str(settings.files_dir(project_name))
 
         results: list[dict[str, Any]] = list(pre_errors)

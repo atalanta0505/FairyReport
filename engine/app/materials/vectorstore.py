@@ -11,11 +11,22 @@ import shutil
 import time
 from pathlib import Path
 
-import chromadb
-
 from ..config import settings
 
 _logger = logging.getLogger(__name__)
+
+
+def _require_chromadb():
+    """按需导入 chromadb，允许轻量 MCP 环境在未安装 [rag] 扩展时正常启动。"""
+    try:
+        import chromadb
+    except ImportError as exc:
+        raise ImportError(
+            "本地底稿向量入库需要可选依赖 [rag]（chromadb + fastembed）。"
+            '请执行 `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "fairyreport-mcp[rag]"`，'
+            "或直接使用 Windows 绿色便携包内置的 `fairyreport-engine.exe --mcp`。"
+        ) from exc
+    return chromadb
 
 
 def _sanitize_collection_name(name: str) -> str:
@@ -52,6 +63,7 @@ class ProjectVectorStore:
     def __init__(self, project_name: str, vector_dir: str) -> None:
         self.project_name = project_name
         self.vector_dir = vector_dir
+        chromadb = _require_chromadb()
         self.client = chromadb.PersistentClient(path=vector_dir)
         self.collection = self.client.get_or_create_collection(
             _sanitize_collection_name(project_name)

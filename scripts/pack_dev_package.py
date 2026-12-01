@@ -6,7 +6,7 @@ FairyReport 纯净开发源码包打包脚本
 1. 包含完整前后端源码、Tauri 桌面外壳、测试套件、构建脚本、行业规程与15类Word模板；
 2. 包含离线中文向量嵌入模型 (data/fastembed_models ~240MB)，免去新电脑连外网下模型的困难；
 3. 严格剔除 .env 密钥、个人项目业务数据 (data/projects/)、node_modules 与数GB的 Rust 编译缓存；
-4. 附带《新电脑开发环境搭建与快速启动指引.md》，新电脑解压即照着指引搭建环境。
+4. 附带《docs/DEV_SETUP.md》新电脑开发环境配置与接续开发指引，解压即可照着搭建环境。
 """
 import os
 import re
@@ -191,7 +191,6 @@ def main():
         "README.md",
         ".env.example",
         ".gitignore",
-        "新电脑开发环境搭建与快速启动指引.md",
     ]
     for rf in root_files:
         p = REPO_ROOT / rf

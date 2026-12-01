@@ -4,50 +4,52 @@
 
 # FairyReport 🧚‍♂️
 
-**Local-First Structured Consulting & Engineering Report Workbench + MCP Server**  
-*Built with Tauri 2, Vue 3, FastAPI, 3-Source RAG, Cross-Chapter Numerical Verification, and Publication-Grade DOCX Export*
+**Local-First Long-Form Consulting & Engineering Report Workbench + Zero-Key MCP Server**  
+*Deterministic Cross-Chapter Numerical Consistency Verification + Publication-Grade Three-Line-Table DOCX Compilation*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Desktop-Tauri_2_%2B_Vue_3-24c8db.svg)](desktop/)
-[![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_ChromaDB-009688.svg)](engine/)
+[![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-FairyReport-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Glama MCP](https://glama.ai/mcp/servers/atalanta0505/FairyReport/badges/score.svg)](https://glama.ai/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.5-success.svg)](http://101.42.9.223/download)
+[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.5-success.svg)](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](http://101.42.9.223/) | [**📦 Portable Download**](http://101.42.9.223/download) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Integration Guide**](docs/MCP_GUIDE.md) | [**📖 Beginner Guide**](docs/BEGINNER_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
 
 </div>
 
 > [!NOTE]
-> **Language & LLM Compatibility Scope**
-> - **UI & Built-in Regulatory Templates**: The desktop workbench interface and all 15 built-in report templates (Feasibility Study, Project Proposal, Special Bond Application, PPP Scheme, etc.) are currently in **Simplified Chinese**, specifically engineered around Chinese engineering consulting and NDRC / GB-T regulatory standards.
-> - **Domestic & International LLM Keys**: Both the Desktop Workbench and Engine natively support **DeepSeek, Qwen, Moonshot/Kimi, SiliconFlow**, as well as **OpenAI GPT series, Anthropic Claude (native `/v1/messages` API), Google Gemini, and OpenRouter** with automatic `/v1` path resolution and provider-level parameter adaptation. In **MCP Server Mode**, zero extra API keys are required — your host client (Claude Desktop, Cursor, Cherry Studio, Trae) uses its own configured model.
+> **Language Scope**
+> - The desktop workbench UI and all 15 built-in consulting report blueprints (Feasibility Study, Project Proposal, Industrial/Park Planning, Technical Assessment, etc.) are currently in **Simplified Chinese**, engineered around Chinese engineering consulting and GB/T formatting conventions.
+> - In **MCP Server Mode**, zero extra LLM API keys are required — your host MCP client handles prose generation using its own configured model while FairyReport supplies deterministic blueprints, numerical consistency checks, multi-source retrieval, and publication-grade `.docx` compilation.
 
 ---
 
 ## ✨ Why FairyReport?
 
-Drafting 30,000–50,000 word consulting, engineering, and investment reports (Feasibility Studies, Project Proposals, Special Bond Applications, PPP Schemes, Industrial Planning, Think-Tank Briefs) with generic chat LLMs fails in four predictable ways:
+Drafting 30,000–50,000 word consulting, engineering, and investment reports with generic chat LLMs fails in four predictable ways:
 
-1. **Structural Drift**: Generic chat agents lose track of mandatory regulatory section skeletons and required engineering/financial comparison tables.
-2. **Hallucinated Citations**: Unverifiable policy numbers, technical standards, and fabricated data sources.
-3. **Cross-Chapter Numerical Contradictions**: Chapter 1 states *"Total Investment: 120M CNY"* while Chapter 7 states *"Total Investment: 105M CNY"*.
-4. **Broken Word Formatting**: Pasting raw Markdown into Word results in glued headings, ugly tables instead of formal academic/engineering three-line tables, and unindexed bibliographies.
+1. **Cross-Chapter Numerical Contradictions**: Chapter 1 states *"Total Investment: 120M CNY / Duration: 24 months"* while Chapter 7 states *"Total Investment: 105M CNY / Duration: 3 years"*.
+2. **Broken Word Formatting**: Pasting raw Markdown into Word/WPS results in glued headings, plain grid tables instead of formal academic/engineering three-line tables, and unindexed bibliographies.
+3. **Structural Drift**: Generic chat agents omit mandatory comparison tables and required sections.
+4. **Unverifiable Sources & Privacy Risks**: Uploading internal engineering files to third-party web chats risks leaking commercial data.
 
-**FairyReport** solves this in two ways:
+**FairyReport** solves this in two modes:
 - **A Standalone Local-First Desktop Workbench** (`Tauri 2 + Vue 3 + FastAPI`) with a guided 5-step pipeline;
-- **A Zero-LLM-Key MCP Server** (`engine.mcp_server`) that equips **Claude Desktop, Cherry Studio, Cursor, Trae, Windsurf, Antigravity, and OpenClaw** with authoritative report blueprints, 3-source RAG, deterministic cross-chapter numerical verification, and publication-grade `.docx` compilation.
+- **A Zero-LLM-Key Standard MCP Server** (`engine.mcp_server`) compatible with standard MCP desktop clients (such as Cherry Studio, Trae, Qoder, WorkBuddy, or any standard `stdio` / `streamable-http` MCP host).
 
-![FairyReport Streaming Drafting & Three-Line Table Preview](docs/images/step3_writing.png)
+![Cross-Chapter Numerical Verification & Export Demo](docs/images/demo_highlight.gif)
+
+> 📄 **Preview Output Immediately**: Inspect the real compiled sample [**examples/demo_energy_storage_feasibility.docx**](examples/demo_energy_storage_feasibility.docx) *(synthetic demo data for formatting & verification demonstration only)*.
+
+![Before and After DOCX Formatting Comparison](docs/images/before_after_docx.png)
 
 ---
 
-## 🔌 Use FairyReport as an MCP Server (Zero Extra API Key Required)
+## 🔌 Use as an MCP Server (Zero Extra API Key)
 
-When connected to your favorite desktop AI Agent, FairyReport operates in **Host-LLM Mode** by default: your desktop client's existing LLM handles reasoning and prose generation, while FairyReport provides deterministic tools that general-purpose agents lack.
-
-Add this to your client's `mcpServers` config (`claude_desktop_config.json`, Cherry Studio, Cursor, Trae, etc.) — either **zero-Python via the Windows Portable package** or **from source**:
+### Option A: Zero-Python Windows Portable Package
+Download and extract the Windows portable archive from [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5), then register `fairyreport-engine.exe` in your MCP client:
 
 ```json
 {
@@ -60,8 +62,19 @@ Add this to your client's `mcpServers` config (`claude_desktop_config.json`, Che
 }
 ```
 
-<details>
-<summary>Run from source (Python / macOS / Linux)</summary>
+### Option B: Lightweight Core Install from Source (Python 3.10+)
+Core MCP capabilities (15 report blueprints, deterministic cross-chapter numerical verification, publication-grade `.docx` compiler, and key-free web retrieval) are decoupled from heavy local vector dependencies (`[rag]`):
+
+```bash
+git clone https://github.com/atalanta0505/FairyReport.git
+cd FairyReport
+
+# Core lightweight MCP tools (no heavy ONNX/ChromaDB download required)
+pip install -e .
+
+# Optional: add local PDF/Word/Excel offline vector indexing support
+pip install -e ".[rag]"
+```
 
 ```json
 {
@@ -69,101 +82,62 @@ Add this to your client's `mcpServers` config (`claude_desktop_config.json`, Che
     "fairyreport": {
       "command": "python",
       "args": ["-m", "engine.mcp_server"],
-      "cwd": "D:/Repo/FairyReport"
+      "cwd": "/path/to/FairyReport"
     }
   }
 }
 ```
-
-</details>
-
-<details>
-<summary>Run directly via uvx (zero clone required)</summary>
-
-```json
-{
-  "mcpServers": {
-    "fairyreport": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/atalanta0505/FairyReport.git", "fairyreport-mcp"]
-    }
-  }
-}
-```
-
-</details>
 
 | MCP Tool | Requires Extra LLM Key? | Capability |
 | :--- | :---: | :--- |
-| `list_report_templates` | **No** | Lists all 15 built-in consulting/engineering report templates, word budgets, and topological writing orders |
-| `get_report_blueprint` | **No** | Returns the locked section skeleton (`outline_md`), per-chapter word budgets, and 12 mandatory three-line table specifications |
-| `ingest_project_materials` | **No** | Parses and indexes local `.pdf`, `.docx`, `.xlsx`, `.txt`, and `.md` project working papers into local ChromaDB |
-| `retrieve_report_evidence` | **No** | Runs 3-source RAG: local project files (`【源:...】`), industry standards (`【标:...】`), and key-free authoritative web search (`【网:...】`) |
-| `verify_report_consistency` | **No** | Cross-checks key engineering/financial metrics (Total Investment, Land Area, Floor Area, Duration, FIRR, Revenue) across chapters with unit normalization |
-| `export_consulting_docx` | **No** | Compiles multi-chapter Markdown into a publication-grade `.docx` with cover page, TOC, three-line tables, unglued headings, and ordered `[1][2]` bibliography |
-| `draft_chapter_with_engine` | Optional (`.env`) | Offloads ultra-long single-chapter drafting to a configured local/cost-efficient OpenAI-compatible endpoint (e.g., DeepSeek) |
-
-Also listed on **[🧩 ModelScope MCP Plaza (FairyReport)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)**. See **[docs/MCP_GUIDE.md](docs/MCP_GUIDE.md)** for full step-by-step setup across Cherry Studio, Claude Desktop, Trae, Cursor, and OpenClaw.
+| `list_report_templates` | **No** | Lists all 15 built-in consulting report templates, word budgets, and topological writing orders |
+| `get_report_blueprint` | **No** | Returns the locked section skeleton (`outline_md`), per-chapter word budgets, and three-line table specs |
+| `ingest_project_materials` | **No** | Parses and indexes local `.pdf`, `.docx`, `.xlsx`, `.txt`, and `.md` working papers (requires `[rag]` or portable bundle) |
+| `retrieve_report_evidence` | **No** | Multi-source retrieval: local project files (`【源:...】`) + key-free authoritative web search (`【网:...】`), with extensible local standards KB interface (`【标:...】`) |
+| `verify_report_consistency` | **No** | Deterministic cross-chapter numerical consistency checks (Total Investment, Land Area, Floor Area, Duration, FIRR, Revenue) with automatic unit normalization |
+| `export_consulting_docx` | **No** | Compiles multi-chapter Markdown into a publication-grade `.docx` with cover page, TOC, three-line tables, unglued native Word headings, and ordered GB/T 7714 `[1][2]` bibliography |
+| `draft_chapter_with_engine` | Optional (`.env`) | Offloads ultra-long single-chapter drafting to a configured compatible LLM endpoint (e.g., DeepSeek) |
 
 ---
 
 ## 🖥️ 5-Step Desktop Workbench Tour
 
+*(All UI screenshots use a 100% synthetic energy-storage demo case with mock parameters for functional demonstration only.)*
+
 | Step 1: Local Knowledge Base | Step 2: Blueprint & Skeleton Lock |
 | :---: | :---: |
 | ![Step 1 Materials](docs/images/step1_materials.png) | ![Step 2 Outline](docs/images/step2_outline.png) |
-| Parse & vectorize local PDF, Word, Excel, and TXT engineering documents offline | Choose from 15 authoritative report templates with topological writing order |
+| Parse & vectorize local PDF, Word, Excel, and TXT documents offline | Choose from 15 structured report blueprints with topological writing order |
 
-| Step 3: Streaming Drafting & Three-Line Tables | Step 4: Multi-Mode Expert Review & Surgical Revision |
+| Step 3: Streaming Drafting & Three-Line Tables | Step 4: Expert Review & Surgical Revision |
 | :---: | :---: |
 | ![Step 3 Writing](docs/images/step3_writing.png) | ![Step 4 Review](docs/images/step4_review.png) |
-| Skeleton-locked streaming generation, inline green citation pills, and standard three-line tables | 5 diagnostic modes, 4-state chapter badges, and paragraph-level issue resolution |
+| Skeleton-locked streaming generation, inline source pills, and three-line tables | Multi-dimensional diagnostics, numerical checks, and targeted paragraph revision |
 
 | Step 5: Cross-Chapter Verification & Publication DOCX Export |
 | :---: |
 | ![Step 5 Export](docs/images/step5_export.png) |
-| Automated cross-chapter numerical consistency checks, ordered `[1][2]` bibliography, and one-click `.docx` export |
+| Deterministic detection of cross-chapter metric conflicts (`120M` vs `105M` CNY), ordered `[1][2]` bibliography, and one-click `.docx` export |
 
 ---
 
 ## 💻 Quick Start from Source
 
-### 1. Prerequisites & Installation
-- **Python**: `>= 3.10`
-- **Node.js**: `>= 18.0.0`
-- **Rust** (only required if building the Tauri native binary): `cargo >= 1.75`
-
 ```bash
-# 1. Create and activate virtual environment
 python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# Linux / macOS:
-source .venv/bin/activate
-
-# 2. Install Python engine & MCP dependencies
+# Windows: .venv\Scripts\activate   |   Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-
-# 3. Install frontend dependencies
 cd desktop && npm install && cd ..
-```
 
-### 2. Run the Workbench or MCP Server
-
-```bash
-# Option A: Run Local FastAPI Engine + Web/Tauri Workbench
+# Start local engine + web workbench
 python -m uvicorn engine.app.main:app --host 127.0.0.1 --port 8001
-# In a second terminal:
 cd desktop && npm run dev
 
-# Option B: Run as an MCP Server (stdio or streamable-http)
+# Or start MCP Server
 python -m engine.mcp_server
-# Or over HTTP:
-python -m engine.mcp_server --transport streamable-http --port 8002
 ```
 
-### 3. Run the Full Verification Suite
-
+Run the full verification suite:
 ```powershell
 powershell -NoProfile -File scripts\verify.ps1
 ```
@@ -172,4 +146,4 @@ powershell -NoProfile -File scripts\verify.ps1
 
 ## 📄 License
 
-Released under the [MIT License](LICENSE). If FairyReport helps your consulting or AI Agent workflow, please consider giving the repository a **Star ⭐**!
+Released under the [MIT License](LICENSE). If FairyReport helps your consulting or Agent workflow, please consider giving the repository a **Star ⭐**!

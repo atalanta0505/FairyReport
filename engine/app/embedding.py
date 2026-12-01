@@ -35,7 +35,14 @@ class FastEmbedEmbedder:
     def _ensure_model(self):
         if self._model is None:
             from pathlib import Path
-            from fastembed import TextEmbedding
+            try:
+                from fastembed import TextEmbedding
+            except ImportError as exc:
+                raise ImportError(
+                    "本地语义向量化需要可选依赖 [rag]（fastembed + chromadb）。"
+                    '请执行 `pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "fairyreport-mcp[rag]"`，'
+                    "或直接使用 Windows 绿色便携包内置的 `fairyreport-engine.exe --mcp`。"
+                ) from exc
             from .config import settings
 
             import sys

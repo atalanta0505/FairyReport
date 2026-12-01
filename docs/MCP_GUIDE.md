@@ -1,18 +1,104 @@
-# FairyReport MCP Server 多客户端接入指南
+# FairyReport MCP Server 纯国产客户端接入指南
 
-**FairyReport MCP Server** 将原本内置于桌面工作台的四大核心专业能力封装为标准 **Model Context Protocol (MCP)** 工具，使国内外主流桌面端办公与开发 AI Agent（**Cherry Studio、腾讯 WorkBuddy、豆包电脑版、千问桌面端 / Qoder、Claude Desktop / Cowork、Trae、Cursor、Windsurf、Antigravity、OpenClaw / QClaw** 等）能够直接调用。
+**FairyReport MCP Server** 将桌面工作台的四大核心专业能力封装为标准 **Model Context Protocol (MCP)** 工具，支持无缝挂载至国内直连的主流桌面 AI 客户端（**Cherry Studio、Trae 国内版、阿里 Qoder / 千问桌面端、腾讯 WorkBuddy、豆包电脑版** 等），**全程无需外网、无需额外大模型 API Key**。
 
 > [!TIP]
 > **零额外 API Key 设计（Host-LLM Mode）**
-> 挂载 FairyReport MCP Server 后，默认**不需要额外配置任何大模型 API Key**——由你当前使用的桌面客户端自带大模型（如 Claude、DeepSeek、GPT、Gemini、Qwen）负责推理与正文写作，FairyReport 负责提供 **15 类权威报告大纲蓝图、本地+国标+权威联网三源检索、跨章节工程经济指标自洽核验、以及出版级三线表 Word（`.docx`）编译导出**。
+> 挂载 FairyReport MCP Server 后，默认**不需要在 FairyReport 里配置任何大模型 API Key**——由你当前客户端自带的国产模型（如 **DeepSeek、通义千问 Qwen、Kimi、硅基流动、豆包** 等）负责推理与正文写作；FairyReport 负责提供确定性专业能力：**15 类标准报告大纲骨架、本地底稿+权威联网双源检索（可扩展本地行业标准向量库）、跨章节工程经济指标自洽核验、以及出版级三线表 Word（`.docx`）编译导出**。
 
 ---
 
-## 一、 环境准备（两种方式任选其一）
+## 一、 两种零门槛准备方式（国内直连）
 
-### 方式 A：零 Python 环境直接使用 Windows 绿色便携包（推荐）
+### 方式 A：零 Python 环境直接使用 Windows 绿色便携包（推荐普通办公与咨询用户）
 
-下载并解压 `FairyReport-Local-v1.6.5-Windows-x64.zip` 至任意本地目录（例如 `D:/Tools/FairyReport`），无需安装 Python 或 `pip` 依赖，包内自带的 `fairyreport-engine.exe` 已内置完整 MCP Server、离线向量模型与 15 类标准报告模板：
+从 [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) 或国内网盘下载并解压 `FairyReport-Local-v1.6.5-Windows-x64.zip` 至任意本地目录（例如 `D:/Tools/FairyReport`），无需安装 Python 或任何依赖。包内 `fairyreport-engine.exe` 已内置完整 MCP Server、离线中文向量模型与 15 类标准模板。
+
+> **便携数据互通**：便携包自带 `.portable` 标记，通过 MCP 写入的项目资料与导出的 `.docx` 自动保存在 `<解压目录>/data/`，与 `FairyReport.exe` 桌面工作台数据共享（亦可通过 `ENGINE_DATA_DIR` 环境变量自定义目录）。
+
+### 方式 B：轻量化 Python 源码安装（免下 407 MB，国内清华源秒装）
+
+如果你只需要 **15 类报告大纲 + 跨章数值自洽核验 + 出版级三线表 Word 编译 + 权威联网检索**，核心 MCP 依赖已与重型本地向量模型解耦，使用国内 Gitee 镜像与清华 PyPI 源几秒即可安装完毕：
+
+```bash
+# 1. 从国内 Gitee 极速镜像（或 GitHub）克隆代码
+git clone https://gitee.com/atalanta0505/fairy-report_lite.git
+cd fairy-report_lite
+
+# 2. 创建并激活虚拟环境（推荐 Python >= 3.10）
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# macOS / Linux:
+source .venv/bin/activate
+
+# 3. 轻量核心安装（不含重型向量模型，清华源极速完成）
+pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 4. （可选）如需启用本地 PDF/Word/Excel 离线向量入库，追加安装 [rag] 扩展：
+pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+---
+
+## 二、 主流国产客户端接入方法（图形界面优先）
+
+### 1. Cherry Studio（首选主力 · 图形界面 3 步点亮绿灯）
+
+**方法 1：直接通过界面填 3 格挂载便携包（推荐，零代码）**
+1. 打开 **Cherry Studio**（模型建议配置 **DeepSeek / 通义千问 / 硅基流动 / Kimi**），点击左下角 **「设置」** ➔ **「MCP 服务器」** ➔ **「添加服务器」**；
+2. 按以下 3 项填写后点击保存并开启开关，状态灯变绿即接入成功：
+   - **名称**：`fairyreport`
+   - **类型**：选择 `STDIO`
+   - **命令**：填写解压后的引擎绝对路径 `D:/Tools/FairyReport/fairyreport-engine.exe`
+   - **参数**：填写 `--mcp`
+3. 回到对话窗口，在输入框下方的工具图标中勾选 `fairyreport` 即可直接用大白话调用。
+
+**方法 2：通过内置「魔搭 MCP 同步」一键导入**
+- 在 Cherry Studio 的 **「MCP 服务器」** 页面选择 **「从魔搭 MCP 广场同步」**，搜索 **「斐语报告 / FairyReport」**（或访问 [魔搭社区 MCP 广场 · 斐语报告](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)）即可查看与导入。
+
+<details>
+<summary>展开查看 Cherry Studio 标准 JSON 配置（高级 / 源码方式）</summary>
+
+**便携包 JSON 配置：**
+```json
+{
+  "mcpServers": {
+    "fairyreport": {
+      "command": "D:/Tools/FairyReport/fairyreport-engine.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+**Python 虚拟环境 JSON 配置：**
+```json
+{
+  "mcpServers": {
+    "fairyreport": {
+      "command": "D:/Repo/FairyReport/.venv/Scripts/python.exe",
+      "args": ["-m", "engine.mcp_server"],
+      "cwd": "D:/Repo/FairyReport",
+      "env": {
+        "ENGINE_DATA_DIR": "D:/Repo/FairyReport/data"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+---
+
+### 2. Trae 国内版 / 阿里 Qoder（开发者常用 AI IDE）
+
+- **Trae 国内版（`trae.cn`）**：点击右上角 **「设置 / AI 管理」** ➔ **「MCP」** ➔ **「+ 手动添加」**，粘贴下方 JSON 配置即可使用（支持在对话框直接甩项目文件夹路径，自动解析底稿并编译 Word）。
+- **阿里 Qoder / 千问桌面端**：按 `Ctrl+Shift+,` 打开设置 ➔ **MCP ➔ My Servers ➔ + Add**，或从 **魔搭 MCP 广场** 搜索「斐语报告」导入。
+
+<details>
+<summary>展开查看 Trae 国内版 / 阿里 Qoder JSON 配置</summary>
 
 ```json
 {
@@ -25,188 +111,58 @@
 }
 ```
 
-> **便携数据自动互通**：便携包同级自带 `.portable` 标记，直接运行 `fairyreport-engine.exe --mcp` 时会自动将项目数据库、向量索引与导出的 Word 保存在 `<解压目录>/data/` 下，与 `FairyReport.exe` 桌面端共享数据（也可通过 `env.ENGINE_DATA_DIR` 自定义数据目录）。  
-> 如需以 Streamable HTTP 模式启动，直接执行：
-> ```bash
-> D:/Tools/FairyReport/fairyreport-engine.exe --mcp --transport streamable-http --host 127.0.0.1 --port 8002
-> ```
+</details>
 
-### 方式 B：开发者从源码安装（Windows / macOS / Linux）
+---
 
-在本地克隆仓库并安装依赖（推荐 Python `>= 3.10`）：
+### 3. 腾讯 WorkBuddy / 豆包电脑版（国产办公桌面 Agent）
+
+- **腾讯 WorkBuddy**：打开侧边栏 **「专家·技能·连接器 ➔ 连接器 ➔ 自定义连接器」**（或编辑 `~/.workbuddy/mcp.json`），填入本地便携包命令 `D:/Tools/FairyReport/fairyreport-engine.exe` 与参数 `["--mcp"]`，点击 **「信任」** 并启用。
+- **豆包电脑版**：进入桌面客户端 **「技能 / 自定义连接器」**，添加本地 `stdio` 命令指向便携包 `fairyreport-engine.exe --mcp` 或本地虚拟环境 `fairyreport-mcp`。
+
+---
+
+### 4. Streamable HTTP 模式（供本地网关或远程容器挂载）
+
+如需通过本地 HTTP 端点连接（默认监听 `127.0.0.1:8002`）：
 
 ```bash
-git clone https://github.com/atalanta0505/FairyReport.git
-cd FairyReport
+# 便携包启动方式：
+D:/Tools/FairyReport/fairyreport-engine.exe --mcp --transport streamable-http --host 127.0.0.1 --port 8002
 
-# 可选：创建虚拟环境
-python -m venv .venv
-# Windows 激活：
-.venv\Scripts\activate
-# macOS / Linux 激活：
-source .venv/bin/activate
-
-# 安装依赖（含官方 mcp SDK）
-pip install -r requirements.txt
-
-# 可选：以可编辑包形式安装，即可在任意路径直接调用 `fairyreport-mcp` 命令
-pip install -e .
+# Python 源码启动方式：
+python -m engine.mcp_server --transport streamable-http --port 8002
 ```
 
 ---
 
-## 二、 各主流桌面端 AI Agent 配置方法
+## 三、 开箱即用的大白话对话示例（不用背英文工具名）
 
-### 1. Cherry Studio（国内首选开源桌面客户端）
+挂载成功后，直接在 Cherry Studio / Trae 国内版 / 腾讯 WorkBuddy 里说大白话，模型会自动按步骤调度工具：
 
-1. 打开 **Cherry Studio** ➔ 点击左下角 **「设置」** ➔ **「MCP 服务器」** ➔ **「添加服务器」**（或点击「编辑 JSON」）。
-2. 选择类型为 `STDIO`，填入以下 JSON 配置（请将 `D:/Repo/FairyReport` 替换为你本地实际路径）：
+### 场景 1：把整个底稿文件夹甩给它，一键撰文 + 抓跨章数字冲突 + 出三线表 Word
+> “我的模拟测试底稿都在 `D:/演示项目底稿` 这个文件夹里，请你全部读进去，按《可行性研究报告》标准拟一份大纲，报告名暂定《XX 工业园区 50MW/100MWh 共享储能电站可行性研究报告（演示模拟样稿）》。”
+>
+> *(确认大纲后继续说)*：“先帮我写出第一章《总论》和第七章《投资估算与资金筹措》，重点核对两章的总投资额、占地面积和建设工期有没有前后打架，修正一致后导出成标准三线表 Word 文档。”
 
-```json
-{
-  "mcpServers": {
-    "fairyreport": {
-      "command": "python",
-      "args": ["-m", "engine.mcp_server"],
-      "cwd": "D:/Repo/FairyReport",
-      "env": {
-        "ENGINE_DATA_DIR": "D:/Repo/FairyReport/data"
-      }
-    }
-  }
-}
-```
-
-> 若使用了虚拟环境，可将 `"command"` 设为虚拟环境 Python 绝对路径（例如 `"D:/Repo/FairyReport/.venv/Scripts/python.exe"`）；若已执行 `pip install -e .` 或通过 PyPI 安装，可直接设置 `"command": "fairyreport-mcp", "args": []`。此外，你也可以在 Cherry Studio 内置的「魔搭 MCP 同步」或访问 **[斐语报告 · 魔搭 MCP 广场](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)** 查看并导入。
+### 场景 2：已有 Markdown 长文，只做“跨章数据体检 + 一键编译出版级 Word”
+> “这是我刚写好的两章报告草稿（粘贴 Markdown），请帮我用 FairyReport 检查里面的总投资、工期、收益率指标前后是否一致；核对无误后，直接帮我编译成带封面、自动目录、标准三线表和规范参考文献的 `.docx` 文档。”
 
 ---
 
-### 2. Claude Desktop（含 Claude Cowork 桌面模式）
+## 四、 MCP 工具清单速查
 
-打开 Claude Desktop 配置文件：
-- **Windows**：`%APPDATA%\Claude\claude_desktop_config.json`
-- **macOS**：`~/Library/Application Support/Claude/claude_desktop_config.json`
-
-添加 `fairyreport` 服务节点并重启 Claude Desktop：
-
-```json
-{
-  "mcpServers": {
-    "fairyreport": {
-      "command": "python",
-      "args": ["-m", "engine.mcp_server"],
-      "cwd": "D:/Repo/FairyReport"
-    }
-  }
-}
-```
-
----
-
-### 3. Trae / Cursor / Windsurf / Antigravity（AI IDE 与智能工作台）
-
-在 IDE 的全局或项目级 MCP 配置文件（如 `.cursor/mcp.json`、Trae MCP 设置或 `mcp_config.json`）中添加：
-
-```json
-{
-  "mcpServers": {
-    "fairyreport": {
-      "command": "python",
-      "args": ["-m", "engine.mcp_server"],
-      "cwd": "D:/Repo/FairyReport"
-    }
-  }
-}
-```
-
----
-
-### 4. 国内桌面办公 Agent（腾讯 WorkBuddy / 豆包电脑版 / 千问桌面端 / Qoder）
-
-- **腾讯 WorkBuddy**：打开侧边栏 **「专家·技能·连接器 ➔ 连接器 ➔ 自定义连接器」**（或编辑用户目录下的 `~/.workbuddy/mcp.json`），填入上方相同的 `mcpServers` 配置后点击 **「信任」** 并启用。
-- **豆包电脑版**：进入桌面客户端的 **「技能 / 自定义连接器」**，添加本地 `stdio` 启动命令（如 `uvx --from git+https://github.com/atalanta0505/FairyReport.git fairyreport-mcp` 或本地便携包 `fairyreport-engine.exe --mcp`）。
-- **阿里 Qoder / 千问桌面端**：按 `Ctrl+Shift+,` 打开设置 ➔ **MCP ➔ My Servers ➔ + Add**（或访问 **[魔搭社区 MCP 广场 · 斐语报告](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)** 搜索 **「斐语报告 / FairyReport」** 一键导入）。
-
----
-
-### 5. OpenCode / DeepSeek Harness（终端 CLI Agent 运行时）
-
-- **OpenCode（`~/.config/opencode/opencode.json` 或项目根目录 `opencode.json`）**：
-  ```json
-  {
-    "$schema": "https://opencode.ai/config.json",
-    "mcp": {
-      "fairyreport": {
-        "type": "local",
-        "command": ["C:/Python314/python.exe", "-m", "engine.mcp_server"],
-        "enabled": true,
-        "environment": {
-          "PYTHONPATH": "D:/Repo/FairyReport",
-          "ENGINE_DATA_DIR": "D:/Repo/FairyReport/data"
-        }
-      }
-    }
-  }
-  ```
-- **DeepSeek Harness（`dsh` / `~/.dsh/cordis.patch.yml`）**：
-  ```yaml
-  - insert:
-      - id: mcp-fairyreport
-        name: '@deepseek-ai/dsh-mcp-client'
-        config:
-          serverName: fairyreport
-          transport: stdio
-          command: C:/Python314/python.exe
-          args:
-            - '-m'
-            - 'engine.mcp_server'
-          cwd: D:/Repo/FairyReport
-          env:
-            ENGINE_DATA_DIR: D:/Repo/FairyReport/data
-  ```
-
----
-
-### 6. OpenClaw / QClaw / 远程 Agent（Streamable HTTP 模式）
-
-对于需要通过 HTTP 端点挂载的本地网关或远程 Agent 容器，可将 FairyReport MCP Server 启动为 `streamable-http` 或 `sse` 服务：
-
-```bash
-python -m engine.mcp_server --transport streamable-http --host 127.0.0.1 --port 8002
-```
-
----
-
-## 三、 工具清单与参数速查
+<details>
+<summary>展开查看全部 7 个 MCP 工具及关键参数（供开发者调试参考）</summary>
 
 | 工具名称 | 核心用途 | 关键输入参数 |
 | :--- | :--- | :--- |
 | `list_report_templates` | 查看支持的全部 15 类专业报告名称、总字数上限与推荐写作顺序 | 无参数 |
 | `get_report_blueprint` | 获取指定报告类型的权威标准章节骨架（`outline_md`）、单章配额及三线表规范 | `report_type`（如 `"可行性研究报告"`） |
-| `ingest_project_materials` | 将本地 `.pdf` / `.docx` / `.xlsx` / `.txt` / `.md` 底稿切片并建立项目向量库 | `project`、`file_paths`（文件**或文件夹**路径列表，传文件夹自动递归扫描） |
-| `retrieve_report_evidence` | 执行三源深度 RAG 检索（底稿 `【源:...】` + 国标 `【标:...】` + 免 Key 权威联网 `【网:...】`） | `query`、`project`、`chapter_title`、`report_type` |
-| `verify_report_consistency` | 跨章节核验总投资、用地面积、建筑面积、建设工期、FIRR、营业收入自洽性（自动换算亿元/万元、公顷/亩） | `chapters`（如 `{"1": "# 第一章...", "7": "# 第七章..."}`） |
-| `export_consulting_docx` | 将各章 Markdown 一键编译为带封面、目录、标准三线表、标题防粘连与自动编号《参考文献》的 `.docx` | `chapters`、`title`、`project`、`report_type`、`author_org` |
+| `ingest_project_materials` | 将本地 `.pdf` / `.docx` / `.xlsx` / `.txt` / `.md` 底稿切片并向量入库（需便携包或 `[rag]` 扩展） | `project`、`file_paths`（支持传单个文件或整个文件夹路径） |
+| `retrieve_report_evidence` | 执行多源证据检索（本地底稿 `【源:...】` + 免 Key 权威联网 `【网:...】`，支持扩展标准库 `【标:...】`） | `query`、`project`、`chapter_title`、`report_type` |
+| `verify_report_consistency` | 跨章节核验总投资、用地面积、建筑面积、建设工期、FIRR、营业收入自洽性（自动换算亿元/万元、公顷/亩、年/月） | `chapters`（如 `{"1": "# 第一章...", "7": "# 第七章..."}`） |
+| `export_consulting_docx` | 将各章 Markdown 一键编译为带封面、目录、标准三线表、标题防粘连与 GB/T 7714 参考文献的 `.docx` | `chapters`、`title`、`project`、`report_type`、`author_org` |
 | `draft_chapter_with_engine` | *(可选)* 当 `.env` 配有 `DEEPSEEK_API_KEY` 时，将超长单章卸载给本地引擎后台生成 | `report_type`、`outline_md`、`chapter_seq`、`chapter_title`、`topic` |
 
----
-
-## 四、 开箱即用的对话指令示例（无需敲英文工具名，直接说大白话）
-
-挂载成功后，你无需记忆任何英文工具名称，在 Cherry Studio / WorkBuddy / 豆包电脑版 / Trae 中直接用自然语言交流，大模型会在后台自动匹配调度工具：
-
-### 场景 0：纯自然语言对话（甩整个文件夹路径一键开写）
-> “项目资料都放在 `D:/我的项目底稿` 这个文件夹里了，你帮我全部读进去看看，然后按《可行性研究报告》标准拟一份大纲出来，报告标题叫《长三角智能算力中心建设项目可行性研究报告》。”
->
-> *(确认大纲后继续说)*：“大纲没问题，帮我先写出第一章和第七章，核对一下两章的投资额有没有前后打架，最后导出成标准三线表 Word 文档放到桌面。”
-
-### 场景 1：带本地底稿的《可行性研究报告》全闭环指令（精确指定步骤）
-> “请调用 `fairyreport` 工具：
-> 1. 先查看《可行性研究报告》的标准大纲蓝图与推荐写作顺序；
-> 2. 将我本地的 `D:/资料/算力中心立项批复.pdf` 导入到项目 `长三角智算中心`；
-> 3. 结合三源证据（`retrieve_report_evidence`）帮我按规范撰写第一章《项目概述》和第七章《投资估算与资金筹措》（严格包含标准三线表与 `【源:...】【标:...】【网:...】` 行内引用）；
-> 4. 调用 `verify_report_consistency` 核验这两章的总投资、用地、工期等指标是否 100% 自洽；
-> 5. 最后调用 `export_consulting_docx` 导出出版级 Word 初稿并告诉我保存路径。”
-
-### 场景 2：零底稿快速起草《智库专报》或《资金申请报告》
-> “请使用 FairyReport 的 `get_report_blueprint` 获取《智库专报》蓝图，并调用 `retrieve_report_evidence` 检索‘全国一体化算力网 绿电协同 产业政策’权威资料，按规范起草一篇完整专报，核验自洽后导出为 Word 文档。”
+</details>

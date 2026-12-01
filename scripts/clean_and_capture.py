@@ -1,351 +1,528 @@
 """
-清空历史项目并使用 Playwright (Edge) 自动化截取 1920x1080 全高清真实 UI 界面。
-主线报告类型：智库专报（资料留空，依托权威联网 RAG 与国家标准智库大纲撰写）。
+安全隔离模式下使用本机 Edge (CDP) 自动化截取最新无登录版 UI 界面（5 步实机图）
+并基于 ffmpeg 合成 6~8 秒超高清晰度核心亮点 GIF（docs/images/demo_highlight.gif）。
+
+安全特性：
+1. 绝不触碰用户本地 %LOCALAPPDATA%/FairyReport 或仓库 data/ 目录，全程使用隔离临时 ENGINE_DATA_DIR；
+2. 100% 脱敏教学模拟案例（共享储能电站模拟可研），含 3 份模拟底稿与 2 处真实跨章数值冲突；
+3. 零外部 Playwright 依赖，直接通过内置 websockets 驱动本机 Edge 无头浏览器；
+4. 仅精准清理本脚本启动的子进程，不误杀系统其他进程。
 """
+from __future__ import annotations
+
+import asyncio
+import base64
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import subprocess
+import sys
+import tempfile
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from PIL import Image
+
+import websockets
+from PIL import Image, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.build_demo_sample import (
+    DEMO_CONFLICT_CHAPTERS,
+    DEMO_MATERIALS,
+    DEMO_OUTLINE_DATA,
+    DEMO_PROJ_NAME,
+    DEMO_REVIEWS_DATA,
+)
+
 DOCS_IMAGES = REPO_ROOT / "docs" / "images"
 DOCS_IMAGES.mkdir(parents=True, exist_ok=True)
 SITE_IMAGES = REPO_ROOT / "site" / "public" / "images"
-SITE_IMAGES.mkdir(parents=True, exist_ok=True)
 
-LOCALAPPDATA = os.environ.get("LOCALAPPDATA", "")
-FAIRYREPORT_DATA = Path(LOCALAPPDATA) / "FairyReport" if LOCALAPPDATA else Path.home() / "FairyReport"
-PROJ_NAME = "重点算力基础设施绿色低碳发展与智能算力中心布局智库专报"
+EDGE_CANDIDATES = [
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+]
 
 
-def clean_history_data():
-    """1. 彻底清空所有历史项目与缓存"""
-    print("[1/6] Cleaning all historical project data...")
-    
-    # 清空 projects 文件夹
-    projects_dir = FAIRYREPORT_DATA / "projects"
-    if projects_dir.exists():
-        for item in projects_dir.iterdir():
-            if item.is_dir():
-                shutil.rmtree(item, ignore_errors=True)
-            else:
-                item.unlink(missing_ok=True)
-        print(f"  Emptied: {projects_dir}")
-        
-    # 清空 vector_db 文件夹
-    vector_db_dir = FAIRYREPORT_DATA / "vector_db"
-    if vector_db_dir.exists():
-        shutil.rmtree(vector_db_dir, ignore_errors=True)
-        vector_db_dir.mkdir(parents=True, exist_ok=True)
-        print(f"  Reset vector_db: {vector_db_dir}")
+def _find_edge() -> str:
+    for p in EDGE_CANDIDATES:
+        if Path(p).is_file():
+            return p
+    found = shutil.which("msedge")
+    if found:
+        return found
+    raise FileNotFoundError("未找到 Microsoft Edge 可执行文件")
 
-    # 清空 SQLite engine.db 中的 projects 与 materials
-    db_path = FAIRYREPORT_DATA / "engine.db"
-    if db_path.exists():
-        conn = sqlite3.connect(str(db_path))
-        cur = conn.cursor()
+
+def _find_free_port(preferred: int) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex(("127.0.0.1", preferred)) != 0:
+            return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _wait_http(url: str, timeout: float = 25.0) -> None:
+    deadline = time.time() + timeout
+    last_err = None
+    while time.time() < deadline:
         try:
-            cur.execute("DELETE FROM materials;")
-            cur.execute("DELETE FROM projects;")
-            try:
-                cur.execute("DELETE FROM sqlite_sequence WHERE name IN ('materials', 'projects');")
-            except Exception:
-                pass
-            conn.commit()
-            cur.execute("VACUUM;")
-            print("  Emptied materials and projects tables in engine.db")
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status < 500:
+                    return
         except Exception as e:
-            print(f"  SQLite cleanup warning: {e}")
-        finally:
-            conn.close()
-
-    # 清理 repo 下的 data/projects（如果存在）
-    repo_projects = REPO_ROOT / "data" / "projects"
-    if repo_projects.exists():
-        shutil.rmtree(repo_projects, ignore_errors=True)
-
-    # 重置 desktop-state.json
-    state_file = FAIRYREPORT_DATA / "desktop-state.json"
-    if state_file.exists():
-        state_file.write_text("{}", encoding="utf-8")
-        print("  Reset desktop-state.json")
+            last_err = e
+        time.sleep(0.4)
+    raise RuntimeError(f"等待服务就绪超时 ({url}): {last_err}")
 
 
-def setup_thinktank_project():
-    """准备好智库专报标准项目数据与大纲"""
-    print("[2/6] Setting up Think Tank report project and outline...")
+def seed_isolated_demo_data(data_dir: Path) -> None:
+    """在隔离临时 ENGINE_DATA_DIR 中初始化表结构并注入脱敏演示项目（含模拟底稿与冲突章）。"""
+    # 先确保用引擎 ORM 创建完整表结构
+    env = os.environ.copy()
+    env["ENGINE_DATA_DIR"] = str(data_dir)
+    subprocess.run(
+        [sys.executable, "-c", "from engine.app.db import create_tables; create_tables()"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        check=True,
+    )
+
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    
-    # 插入项目到 SQLite
-    db_path = FAIRYREPORT_DATA / "engine.db"
+    db_path = data_dir / "engine.db"
     conn = sqlite3.connect(str(db_path))
     cur = conn.cursor()
-    cur.execute("INSERT INTO projects (name, created_at) VALUES (?, ?);", (PROJ_NAME, now_str))
+    cur.execute("INSERT INTO projects (name, created_at) VALUES (?, ?);", (DEMO_PROJ_NAME, now_str))
+    proj_id = cur.lastrowid
+
+    # 注入 3 份脱敏模拟底稿记录（让 Step 1 展示真实底稿入库列表而非空屏）
+    sample_meta = [
+        (DEMO_MATERIALS[0], ".docx", 18, 46820),
+        (DEMO_MATERIALS[1], ".xlsx", 14, 31240),
+        (DEMO_MATERIALS[2], ".md", 10, 14850),
+    ]
+    for fname, ext, chunks, size_b in sample_meta:
+        cur.execute(
+            "INSERT INTO materials (project_id, source_id, filename, ext, chunk_count, size_bytes, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?);",
+            (proj_id, fname, fname, ext, chunks, size_b, now_str),
+        )
     conn.commit()
     conn.close()
 
-    # 创建项目目录与标准大纲
-    p_dir = FAIRYREPORT_DATA / "projects" / PROJ_NAME
-    p_dir.mkdir(parents=True, exist_ok=True)
-    (p_dir / "files").mkdir(parents=True, exist_ok=True)
+    # 写入项目目录文件（outline.json / chapters.json / reviews.json / 模拟底稿占位）
+    p_dir = data_dir / "projects" / DEMO_PROJ_NAME
+    files_dir = p_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    for fname in DEMO_MATERIALS:
+        (files_dir / fname).write_text("模拟演示底稿占位文件（非真实项目数据）\n", encoding="utf-8")
 
-    # 读取智库专报标准模板
-    tmpl_file = REPO_ROOT / "generic_knowledge" / "templates" / "zhiku_juece_zhuanbao.json"
-    tmpl_data = json.loads(tmpl_file.read_text(encoding="utf-8"))
-
-    outline_data = {
-        "report_type": "智库专报",
-        "outline_md": tmpl_data["outline_md"],
-        "chapters": tmpl_data["chapters"],
-        "writing_order": [1, 2, 3, 4, 5],
-        "writing_order_reason": "智库专报遵循'导语提纲挈领→态势研判→矛盾剖析→对策建言→支撑附表'的逻辑链条。",
-        "updated_at": "2026-09-24T13:10:00"
-    }
-    (p_dir / "outline.json").write_text(json.dumps(outline_data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    # 准备第二章（总体态势与基本认识）高品质正文，含三线表与联网引用
-    ch2_text = """## 一、总体态势与基本认识
-
-### （一）算力基础设施建设进入智能主导新阶段
-
-近年来，以大模型和通用人工智能为代表的新一代信息技术蓬勃发展，驱动算力基础设施从“通用算力为主”快速向“智能算力主导”跨越。截至目前，重点枢纽在用数据中心机架总规模超过 810 万标准机架，算力总规模达 230 EFLOPS【网:行业权威智库《算力发展指数报告》】。智能算力规模占比由 2021 年的 15% 跃升至 32% 以上，年复合增长率超过 45%。
-
-#### 表1-1 重点算力枢纽节点算力规模与综合能效对比表
-| 枢纽节点名称 | 智能算力规模 (EFLOPS) | 平均设计 PUE 指标 | 可再生能源使用比例 | 算力网络互联时延 |
-| :--- | :---: | :---: | :---: | :---: |
-| 京津冀枢纽（张家口集群） | 35.6 | ≤ 1.18 | ≥ 65% | < 5 ms |
-| 长三角枢纽（长三角生态绿色示范区） | 42.0 | ≤ 1.22 | ≥ 50% | < 5 ms |
-| 粤港澳大湾区枢纽（韶关集群） | 28.5 | ≤ 1.20 | ≥ 55% | < 8 ms |
-| 成渝枢纽（天府/重庆集群） | 26.2 | ≤ 1.20 | ≥ 75% | < 10 ms |
-| 贵州枢纽（贵安集群） | 31.8 | ≤ 1.15 | ≥ 80% | < 15 ms |
-| 内蒙古枢纽（和林格尔集群） | 30.2 | ≤ 1.15 | ≥ 85% | < 12 ms |
-
-### （二）重大战略意义与跨周期定位
-
-作为承载数字经济发展与产业升级的战略大动脉，智能算力中心不仅是技术创新的孵化器，更是新型能源体系与算网协同的核心支点【网:主管部门指导意见《深入推进算力网络协同发展的指导意见》】。当前，算力网络正加快从“点状孤岛建设”向“一体化算网调度”演进，构筑起面向实体经济智能化转型的坚实底座。"""
-
-    chapters_data = {
-        "chapters": {
-            "1": "## 【导语 / 内容摘要】\n\n当前重点区域算力总规模已突破 230 EFLOPS，智能算力需求迎来快速增长。本专报系统梳理算力网络推进态势，剖析跨区域调度受限、绿色低碳转型压力大及关键技术生态壁垒三大突出矛盾，并提出强化算网统筹、实施算电协同绿电替代、加快自主算力生态攻关等对策建议。",
-            "2": ch2_text,
-            "3": "## 二、面临的突出矛盾与风险研判\n\n### （一）跨区域算网一体化调度与异构兼容难题突出\n\n当前各算力枢纽集群在网络架构、调度协议及底层算力芯片指令集上存在明显异构壁垒，东部实时性算力需求向西部迁移仍面临高时延与网络传输资费偏高制约【网:行业研究机构《智能计算中心规划建设指南》】。\n\n### （二）算电协同机制不健全，高负荷运行对局部电网形成冲击\n\n大规模智算中心峰值功耗高、负荷波动大，局部地区绿电就地消纳机制尚未成熟，亟需建立'算力-电力'联动响应机制与绿色电力直供交易通道。",
-            "4": "## 三、对策建议与政策举措\n\n### （一）完善算网统筹调度与标准化互通\n\n统一算网跨区域调度标准，推行算力标识与标准化计量计费，支持建立多方算力调度交易市场平台。\n\n### （二）深化算电协同与绿电聚合消纳模式\n\n在西部枢纽节点率先开展算力中心直连源网荷储微电网试点，全面提升新能源消纳水平，严控 PUE 不高于 1.20 门槛。",
-            "5": "## 附件/附表\n\n### 附表1 主要算力枢纽核心指标对比总表"
-        },
-        "updated_at": "2026-09-24T13:10:00"
-    }
-    (p_dir / "chapters.json").write_text(json.dumps(chapters_data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    # 准备专家审阅持久化数据 (reviews.json)
-    reviews_data = {
-        "reviews": {
-            "2": {
-                "overall_score": 95,
-                "dimension_scores": {
-                    "完整性": 96,
-                    "一致性": 95,
-                    "合规性": 98,
-                    "数据充分性": 92
-                },
-                "issues": [
-                    {
-                        "category": "数据充分性",
-                        "severity": "info",
-                        "description": "表格数据完整详实，建议进一步增加西部算力集群直供绿电的度电成本测算对照。",
-                        "suggestion": "可在后文补充附表进行绿电成本专项比对。"
-                    }
-                ],
-                "summary": "该章节总体态势梳理逻辑清晰，数据详实，工程经济三线表格规范，符合行业现行智库专报编制规范。",
-                "status": "passed"
-            }
-        },
-        "updated_at": "2026-09-24T13:10:00"
-    }
-    (p_dir / "reviews.json").write_text(json.dumps(reviews_data, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"  Created Think Tank project: {PROJ_NAME}")
-
-
-def run_capture():
-    clean_history_data()
-    setup_thinktank_project()
-
-    # 启动后台 Python 引擎
-    print("[3/6] Starting backend engine (127.0.0.1:8001)...")
-    engine_proc = subprocess.Popen(
-        ["python", "-m", "uvicorn", "engine.app.main:app", "--host", "127.0.0.1", "--port", "8001"],
-        cwd=str(REPO_ROOT),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL
+    (p_dir / "outline.json").write_text(
+        json.dumps(DEMO_OUTLINE_DATA, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-
-    # 启动前端静态预览服务
-    print("[4/6] Starting frontend preview server (127.0.0.1:1420)...")
-    vite_proc = subprocess.Popen(
-        ["npx", "vite", "preview", "--port", "1420"],
-        cwd=str(REPO_ROOT / "desktop"),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        shell=True
+    chapters_payload = {
+        "chapters": DEMO_CONFLICT_CHAPTERS,
+        "updated_at": "2026-12-01T10:05:00",
+    }
+    (p_dir / "chapters.json").write_text(
+        json.dumps(chapters_payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    (p_dir / "reviews.json").write_text(
+        json.dumps(DEMO_REVIEWS_DATA, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(f"[SEED] Isolated demo data ready at {data_dir}")
 
-    time.sleep(3)
 
+class EdgeCDP:
+    """极简原生 Chrome DevTools Protocol 客户端（零 Playwright 依赖）。"""
+
+    def __init__(self, ws_url: str) -> None:
+        self.ws_url = ws_url
+        self._id = 0
+        self.ws = None
+
+    async def __aenter__(self):
+        self.ws = await websockets.connect(self.ws_url, max_size=50 * 1024 * 1024)
+        await self.send("Page.enable")
+        await self.send("Runtime.enable")
+        await self.send(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": False},
+        )
+        return self
+
+    async def __aexit__(self, *args):
+        if self.ws:
+            await self.ws.close()
+
+    async def send(self, method: str, params: dict | None = None) -> dict:
+        self._id += 1
+        req_id = self._id
+        await self.ws.send(json.dumps({"id": req_id, "method": method, "params": params or {}}))
+        while True:
+            raw = await self.ws.recv()
+            msg = json.loads(raw)
+            if msg.get("id") == req_id:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP error ({method}): {msg['error']}")
+                return msg.get("result", {})
+
+    async def evaluate(self, js: str):
+        res = await self.send(
+            "Runtime.evaluate",
+            {"expression": js, "awaitPromise": True, "returnByValue": True},
+        )
+        return res.get("result", {}).get("value")
+
+    async def goto(self, url: str) -> None:
+        await self.send("Page.navigate", {"url": url})
+        await asyncio.sleep(2.2)
+
+    async def screenshot(self, path: Path) -> None:
+        res = await self.send("Page.captureScreenshot", {"format": "png", "fromSurface": True})
+        data = base64.b64decode(res["data"])
+        path.write_bytes(data)
+
+
+async def capture_all_steps(cdp_port: int, ui_url: str) -> None:
+    targets = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=5).read())
+    page_target = next(t for t in targets if t.get("type") == "page")
+    ws_url = page_target["webSocketDebuggerUrl"]
+
+    def sync_img(name: str):
+        src = DOCS_IMAGES / name
+        if SITE_IMAGES.parent.exists():
+            SITE_IMAGES.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, SITE_IMAGES / name)
+        print(f"  [OK] Captured {name} ({src.stat().st_size // 1024} KB)")
+
+    async with EdgeCDP(ws_url) as cdp:
+        await cdp.goto(ui_url)
+        await asyncio.sleep(2.5)
+
+        # 若出现向导演示入口则点入（最新免登录版直接进工作台）
+        await cdp.evaluate("""
+        (() => {
+            const btn = document.querySelector('.demo-btn');
+            if (btn) btn.click();
+        })()
+        """)
+        await asyncio.sleep(1.5)
+
+        # 选中脱敏演示项目
+        await cdp.evaluate(f"""
+        (() => {{
+            const sel = document.querySelector('select.select-input');
+            if (sel) {{
+                sel.value = {json.dumps(DEMO_PROJ_NAME)};
+                sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            }}
+        }})()
+        """)
+        await asyncio.sleep(2.0)
+
+        # Step 1: 项目与资料（含 3 份模拟底稿）
+        await cdp.evaluate("""
+        (() => {
+            const steps = [...document.querySelectorAll('.wizard-step')];
+            const s1 = steps.find(el => el.textContent.includes('1'));
+            if (s1) s1.click();
+        })()
+        """)
+        await asyncio.sleep(1.5)
+        await cdp.screenshot(DOCS_IMAGES / "step1_materials.png")
+        sync_img("step1_materials.png")
+
+        # Step 2: 模板与大纲（可行性研究报告）
+        await cdp.evaluate("""
+        (() => {
+            const steps = [...document.querySelectorAll('.wizard-step')];
+            const s2 = steps.find(el => el.textContent.includes('2'));
+            if (s2) s2.click();
+        })()
+        """)
+        await asyncio.sleep(1.8)
+        await cdp.screenshot(DOCS_IMAGES / "step2_outline.png")
+        sync_img("step2_outline.png")
+
+        # Step 3: 章节写作（选第 1 章，展示三线表 + 绿色溯源胶囊 + 4500+ 总字数）
+        await cdp.evaluate("""
+        (() => {
+            const steps = [...document.querySelectorAll('.wizard-step')];
+            const s3 = steps.find(el => el.textContent.includes('3'));
+            if (s3) s3.click();
+        })()
+        """)
+        await asyncio.sleep(2.0)
+        await cdp.evaluate("""
+        (() => {
+            const chips = [...document.querySelectorAll('.order-chip, .chapter-item, .chapter-nav-item')];
+            const ch1 = chips.find(el => el.textContent.includes('第 1 章') || el.textContent.includes('第1章') || el.textContent.includes('第一章'));
+            if (ch1) ch1.click();
+        })()
+        """)
+        await asyncio.sleep(1.5)
+        await cdp.screenshot(DOCS_IMAGES / "step3_writing.png")
+        sync_img("step3_writing.png")
+
+        # Step 4: 审阅修改（选第 3 章并打开专家诊断抽屉，展示数值校核与跨章冲突诊断）
+        await cdp.evaluate("""
+        (() => {
+            const steps = [...document.querySelectorAll('.wizard-step')];
+            const s4 = steps.find(el => el.textContent.includes('4'));
+            if (s4) s4.click();
+        })()
+        """)
+        await asyncio.sleep(2.0)
+        await cdp.evaluate("""
+        (() => {
+            const chips = [...document.querySelectorAll('.order-chip')];
+            const ch3 = chips.find(el => el.textContent.replace(/\\s+/g, '').includes('第3章'));
+            if (ch3) ch3.click();
+        })()
+        """)
+        await asyncio.sleep(1.5)
+        await cdp.evaluate("""
+        (() => {
+            const btns = [...document.querySelectorAll('button')];
+            const diag = btns.find(b => b.textContent.includes('专家诊断报告'));
+            if (diag) diag.click();
+        })()
+        """)
+        await asyncio.sleep(1.5)
+        await cdp.screenshot(DOCS_IMAGES / "step4_review.png")
+        sync_img("step4_review.png")
+
+        # 关闭抽屉
+        await cdp.evaluate("""
+        (() => {
+            const overlay = document.querySelector('.ref-drawer-overlay, .drawer-overlay, .close-btn');
+            if (overlay) overlay.click();
+        })()
+        """)
+        await asyncio.sleep(0.8)
+
+        # Step 5: 成果导出（触发真实 context_verifier 红框拦截 1.2 亿 vs 10,500 万 + 24 个月 vs 3 年）
+        await cdp.evaluate("""
+        (() => {
+            const steps = [...document.querySelectorAll('.wizard-step')];
+            const s5 = steps.find(el => el.textContent.includes('5'));
+            if (s5) s5.click();
+        })()
+        """)
+        await asyncio.sleep(2.2)
+        await cdp.evaluate("""
+        (() => {
+            const btns = [...document.querySelectorAll('button')];
+            const vbtn = btns.find(b => b.textContent.includes('重新核验') || b.textContent.includes('核验'));
+            if (vbtn) vbtn.click();
+        })()
+        """)
+        await asyncio.sleep(2.2)
+        await cdp.screenshot(DOCS_IMAGES / "step5_export.png")
+        sync_img("step5_export.png")
+
+
+def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    candidates = (
+        ["C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/simhei.ttf"]
+        if bold
+        else ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simsun.ttc"]
+    )
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size=size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def build_highlight_gif() -> None:
+    """用 Pillow + ffmpeg 两步调色板压制 8 秒超高清晰度局部特写 GIF（< 3 MB）。"""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise FileNotFoundError("未找到 ffmpeg，无法生成 GIF")
+
+    slides_spec = [
+        (
+            DOCS_IMAGES / "step1_materials.png",
+            "Step 1 · 本地底稿离线入库（数据 100% 留本地）",
+            "拖入 PDF / Word / Excel / Markdown 工程底稿，离线切片入库",
+            (29, 78, 216),
+            2.0,
+        ),
+        (
+            DOCS_IMAGES / "step3_writing.png",
+            "Step 2 · 骨架锁定撰文 + 标准三线表 + 溯源胶囊",
+            "按行业标准大纲撰写正文，数据自动挂载来源与标准工程三线表",
+            (5, 150, 105),
+            2.2,
+        ),
+        (
+            DOCS_IMAGES / "step5_export.png",
+            "Step 3 · 毫秒级揪出跨章数字打架（1.2 亿元 vs 10,500 万元）",
+            "自动跨单位换算比对总投资与工期，红框精准定位前后矛盾并核验引用",
+            (220, 38, 38),
+            2.8,
+        ),
+        (
+            DOCS_IMAGES / "before_after_docx.png",
+            "Step 4 · 一键编译出版级三线表 Word（.docx）",
+            "自动生成正式封面、目录、标准三线表与 GB/T 7714 参考文献",
+            (15, 23, 42),
+            2.6,
+        ),
+    ]
+
+    f_head = _load_font(26, bold=True)
+    f_sub = _load_font(17, bold=False)
+    out_w, out_h = 1280, 760
+    bar_h = 74
+    img_h = out_h - bar_h
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        concat_lines: list[str] = []
+        for idx, (img_path, title, sub, color, duration) in enumerate(slides_spec):
+            src = Image.open(img_path).convert("RGB")
+            resized = src.resize((out_w, img_h), Image.Resampling.LANCZOS)
+            frame = Image.new("RGB", (out_w, out_h), (255, 255, 255))
+            draw = ImageDraw.Draw(frame)
+            draw.rectangle([0, 0, out_w, bar_h], fill=color)
+            draw.text((28, 10), title, fill=(255, 255, 255), font=f_head)
+            draw.text((28, 44), sub + "  |  开源功能演示模拟样稿", fill=(226, 232, 240), font=f_sub)
+            frame.paste(resized, (0, bar_h))
+
+            frame_png = tmp_dir / f"slide_{idx}.png"
+            frame.save(str(frame_png), optimize=True)
+            concat_lines.append(f"file '{frame_png.as_posix()}'")
+            concat_lines.append(f"duration {duration:.1f}")
+        # ffmpeg concat demuxer 要求末帧重复一次
+        concat_lines.append(f"file '{(tmp_dir / f'slide_{len(slides_spec)-1}.png').as_posix()}'")
+        list_file = tmp_dir / "slides.txt"
+        list_file.write_text("\n".join(concat_lines), encoding="utf-8")
+
+        palette = tmp_dir / "palette.png"
+        out_gif = DOCS_IMAGES / "demo_highlight.gif"
+
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                "-vf", "fps=4,scale=1280:-1:flags=lanczos,palettegen=max_colors=192:stats_mode=diff",
+                str(palette),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                "-i", str(palette),
+                "-lavfi", "fps=4,scale=1280:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3",
+                str(out_gif),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        size_kb = out_gif.stat().st_size // 1024
+        print(f"[OK] Generated crisp highlight GIF: {out_gif} ({size_kb} KB)")
+
+
+def _terminate_tree(proc: subprocess.Popen | None) -> None:
+    if not proc or proc.poll() is not None:
+        return
     try:
-        from playwright.sync_api import sync_playwright
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
 
-        print("[5/6] Launching Playwright (Edge) to capture ultra-high-definition UI (device_scale_factor=2)...")
-        with sync_playwright() as p:
-            browser = p.chromium.launch(channel="msedge", headless=True)
-            context = browser.new_context(
-                viewport={"width": 1920, "height": 1080},
-                device_scale_factor=2,
+
+def run_capture() -> None:
+    edge_exe = _find_edge()
+    cdp_port = _find_free_port(9222)
+    ui_port = _find_free_port(1420)
+
+    engine_proc = None
+    vite_proc = None
+    edge_proc = None
+
+    with tempfile.TemporaryDirectory(prefix="fairyreport_capture_") as tmp_root:
+        tmp_path = Path(tmp_root)
+        isolated_data = tmp_path / "data"
+        isolated_data.mkdir(parents=True, exist_ok=True)
+        edge_profile = tmp_path / "edge_profile"
+        edge_profile.mkdir(parents=True, exist_ok=True)
+
+        seed_isolated_demo_data(isolated_data)
+
+        env = os.environ.copy()
+        env["ENGINE_DATA_DIR"] = str(isolated_data)
+
+        try:
+            print("[1/4] Starting isolated backend engine on 127.0.0.1:8001...")
+            engine_proc = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "engine.app.main:app", "--host", "127.0.0.1", "--port", "8001"],
+                cwd=str(REPO_ROOT),
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
-            page = context.new_page()
+            _wait_http("http://127.0.0.1:8001/health", timeout=25)
 
-            def save_screenshot(filename: str):
-                p_docs = DOCS_IMAGES / filename
-                p_site = SITE_IMAGES / filename
-                page.screenshot(path=str(p_docs))
-                shutil.copy2(p_docs, p_site)
-                print(f"  [OK] Saved: {filename} (synchronized to docs/ and site/)")
+            print(f"[2/4] Starting frontend preview server on 127.0.0.1:{ui_port}...")
+            vite_proc = subprocess.Popen(
+                f"npx vite preview --host 127.0.0.1 --port {ui_port}",
+                cwd=str(REPO_ROOT / "desktop"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                shell=True,
+            )
+            _wait_http(f"http://127.0.0.1:{ui_port}", timeout=20)
 
-            # 访问前端
-            page.goto("http://127.0.0.1:1420")
-            page.wait_for_load_state("networkidle")
-            time.sleep(1)
+            print(f"[3/4] Launching headless Edge (CDP port {cdp_port})...")
+            edge_proc = subprocess.Popen(
+                [
+                    edge_exe,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={edge_profile}",
+                    f"--remote-debugging-port={cdp_port}",
+                    "--window-size=1920,1080",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _wait_http(f"http://127.0.0.1:{cdp_port}/json", timeout=15)
 
-            # 点击“🎯 快捷演示体验（免登录直接进入）”
-            demo_btn = page.locator(".demo-btn")
-            if demo_btn.is_visible():
-                demo_btn.click()
-                time.sleep(1.5)
+            asyncio.run(capture_all_steps(cdp_port, f"http://127.0.0.1:{ui_port}"))
 
-            # 等待顶部主导航条出现
-            page.wait_for_selector(".wizard-nav", timeout=10000)
-
-            # ----------------------------------------------------
-            # 步骤 1：项目与资料（资料留空）
-            # ----------------------------------------------------
-            print("  Capturing Step 1: Projects & Materials...")
-            step1_step = page.locator(".wizard-step").filter(has_text="1")
-            step1_step.click()
-            time.sleep(1.5)
-
-            # 选中智库专报项目
-            select_el = page.locator("select.select-input")
-            if select_el.is_visible():
-                select_el.select_option(value=PROJ_NAME)
-                time.sleep(1.5)
-
-            save_screenshot("step1_materials.png")
-
-            # ----------------------------------------------------
-            # 步骤 2：模板与大纲（智库专报卡片选中）
-            # ----------------------------------------------------
-            print("  Capturing Step 2: Templates & Outline (Think Tank)...")
-            step2_step = page.locator(".wizard-step").filter(has_text="2")
-            step2_step.click()
-            time.sleep(1.5)
-
-            # 点击“智库专报”卡片
-            zhiku_card = page.locator(".template-item").filter(has_text="智库专报").first
-            if zhiku_card.is_visible():
-                zhiku_card.click()
-                time.sleep(1.5)
-
-            save_screenshot("step2_outline.png")
-
-            # ----------------------------------------------------
-            # 步骤 3：章节写作（三线表、思考流与角标）
-            # ----------------------------------------------------
-            print("  Capturing Step 3: Chapter Writing...")
-            step3_step = page.locator(".wizard-step").filter(has_text="3")
-            step3_step.click()
-            time.sleep(2)
-
-            # 点击选择第二章胶囊
-            ch2_chip = page.locator(".order-chip").filter(has_text="第 2 章").first
-            if ch2_chip.is_visible():
-                ch2_chip.click()
-                time.sleep(1.5)
-
-            save_screenshot("step3_writing.png")
-
-            # ----------------------------------------------------
-            # 步骤 4：审阅修改（多维专家诊断与徽标）
-            # ----------------------------------------------------
-            print("  Capturing Step 4: Quality Review...")
-            step4_step = page.locator(".wizard-step").filter(has_text="4")
-            step4_step.click()
-            time.sleep(2)
-
-            # 点击“专家诊断报告”按钮打开全高抽屉
-            diag_btn = page.locator("button.drawer-btn").filter(has_text="专家诊断报告").first
-            if diag_btn.is_visible():
-                diag_btn.click()
-                time.sleep(1.5)
-
-            save_screenshot("step4_review.png")
-
-            # 关闭抽屉，避免遮罩层阻挡后续步骤点击
-            overlay = page.locator(".ref-drawer-overlay")
-            if overlay.is_visible():
-                overlay.click(force=True)
-                time.sleep(1)
-
-            # ----------------------------------------------------
-            # 步骤 5：成果导出（自洽性核验与Word初稿导出）
-            # ----------------------------------------------------
-            print("  Capturing Step 5: Export...")
-            step5_step = page.locator(".wizard-step").filter(has_text="5")
-            step5_step.click(force=True)
-            time.sleep(2)
-
-            # 点击自洽性核验按钮（如果可见）
-            verify_btn = page.locator("button").filter(has_text="重新核验").first
-            if verify_btn.is_visible():
-                verify_btn.click()
-                time.sleep(2)
-
-            save_screenshot("step5_export.png")
-
-            browser.close()
-
-        print("[6/6] Verifying all generated image dimensions...")
-        all_passed = True
-        for name in ["step1_materials.png", "step2_outline.png", "step3_writing.png", "step4_review.png", "step5_export.png"]:
-            for d, target in [("docs", DOCS_IMAGES / name), ("site", SITE_IMAGES / name)]:
-                if target.exists():
-                    with Image.open(target) as im:
-                        print(f"  [{d}] {name}: size={im.size[0]}x{im.size[1]}, format={im.format}")
-                        if im.size != (3840, 2160):
-                            print(f"  [FAIL] Size mismatch: expected 3840x2160, got {im.size}")
-                            all_passed = False
-                else:
-                    print(f"  [FAIL] Missing image: {target}")
-                    all_passed = False
-
-        if all_passed:
-            print("\nSUCCESS: All 5 ultra-clear UI screenshots generated at 3840x2160 resolution and synchronized!")
-
-    finally:
-        print("Cleaning up background processes...")
-        try:
-            engine_proc.terminate()
-        except:
-            pass
-        try:
-            vite_proc.terminate()
-        except:
-            pass
-        subprocess.run(["taskkill", "/F", "/IM", "node.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(["taskkill", "/F", "/IM", "fairyreport-engine.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print("Done!")
+            print("[4/4] Building crisp highlight GIF with ffmpeg...")
+            build_highlight_gif()
+            print("ALL DONE! User local data was completely untouched.")
+        finally:
+            _terminate_tree(edge_proc)
+            _terminate_tree(vite_proc)
+            _terminate_tree(engine_proc)
 
 
 if __name__ == "__main__":

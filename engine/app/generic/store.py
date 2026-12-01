@@ -16,7 +16,6 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import chromadb
 import httpx
 
 from ..config import settings
@@ -230,6 +229,10 @@ class GenericStore:
         if cls._collection is not None and cls._loaded_version == version:
             return cls._collection
         cls.close()
+        try:
+            import chromadb
+        except ImportError:
+            return None
         client = chromadb.PersistentClient(path=str(vdir))
         cls._client = client
         cls._collection = client.get_or_create_collection(GENERIC_COLLECTION)
