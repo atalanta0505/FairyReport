@@ -27,7 +27,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OWNER = "atalanta0505"
-GITEE_REPO = "fairy-report_lite"
+GITEE_REPO = "FairyReport"
 GITHUB_REPO = "FairyReport"
 DEFAULT_TOKEN_FILE = Path(r"D:\\Personal\\gitee_opencode_private_access.txt")
 GITEE_API = "https://gitee.com/api/v5"

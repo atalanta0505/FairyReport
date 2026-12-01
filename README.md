@@ -14,7 +14,7 @@
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-斐语报告-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
 [![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.6.5_免安装-success.svg)](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**🚀 Gitee 国内镜像**](https://gitee.com/atalanta0505/fairy-report_lite) | [**📄 直接预览导出的 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**🚀 Gitee 国内镜像**](https://gitee.com/atalanta0505/FairyReport) | [**📄 直接预览导出的 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
 
 </div>
 
@@ -58,8 +58,8 @@
 
 ```bash
 # 克隆仓库（国内可使用 Gitee 极速镜像）
-git clone https://gitee.com/atalanta0505/fairy-report_lite.git
-cd fairy-report_lite
+git clone https://gitee.com/atalanta0505/FairyReport.git
+cd FairyReport
 
 # 仅安装核心 MCP 轻量依赖（清华源极速安装，不含重型向量模型）
 pip install -e . -i https://pypi.tuna.tsinghua.edu.cn/simple
@@ -120,7 +120,7 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 | **📦 GitHub Releases（推荐直链）** | [下载 FairyReport v1.6.5 便携包](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | 官方 HTTPS 通道，附完整 SHA-256 校验值 | `407 MB` |
 | **⚡ 夸克网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.5-Windows-x64.zip](https://pan.quark.cn/s/e5c9d5a33c8c) | 免提取码 | `407 MB` |
 | **☁️ 百度网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.5-Windows-x64.zip](https://pan.baidu.com/s/1IroAZAqSjjhP2hbhPoI7ZA?pwd=t8ii) | 提取码：`t8ii` | `407 MB` |
-| **🚀 Gitee 国内代码镜像** | [gitee.com/atalanta0505/fairy-report_lite](https://gitee.com/atalanta0505/fairy-report_lite) | 国内无代理极速浏览文档、校验码与克隆源码 | 源码仓 |
+| **🚀 Gitee 国内代码镜像** | [gitee.com/atalanta0505/FairyReport](https://gitee.com/atalanta0505/FairyReport) | 国内无代理极速浏览文档、校验码与克隆源码 | 源码仓 |
 
 > [!TIP]
 > **下载前必看 2 条实用提示**：

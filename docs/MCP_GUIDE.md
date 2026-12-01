@@ -22,8 +22,8 @@
 
 ```bash
 # 1. 从国内 Gitee 极速镜像（或 GitHub）克隆代码
-git clone https://gitee.com/atalanta0505/fairy-report_lite.git
-cd fairy-report_lite
+git clone https://gitee.com/atalanta0505/FairyReport.git
+cd FairyReport
 
 # 2. 创建并激活虚拟环境（推荐 Python >= 3.10）
 python -m venv .venv
