@@ -328,7 +328,7 @@ def _create_ugly_before_docx(path: Path) -> None:
         ["指标", "第一章写法", "第七章写法", "问题"],
         ["总投资", "1.2 亿元", "10,500 万元", "前后差 1,500 万"],
         ["建设工期", "24 个月", "3 年", "前后差 12 个月"],
-        ["表格样式", "全黑网格线", "无三线表规范", "需手工逐表重画"],
+        ["表格样式", "全黑网格线", "缺规范表格样式", "需手工逐表重画"],
     ]
     for r_idx, row in enumerate(rows):
         for c_idx, val in enumerate(row):
@@ -449,7 +449,7 @@ def build_before_after_image(clean_docx: Path, output_png: Path) -> None:
     f_foot = _load_font(17, bold=False)
 
     draw.text((48, 18), "Word 成品排版真实对比：通用聊天复制粘贴  VS  FairyReport 一键编译导出", fill=(255, 255, 255), font=f_title)
-    draw.text((48, 64), "右侧均为本仓库 examples/demo_energy_storage_feasibility.docx 在 Microsoft Word 中的真实渲染页（非概念效果图）", fill=(148, 163, 184), font=f_sub)
+    draw.text((48, 64), "右侧均为演示样稿 demo_energy_storage_feasibility.docx 在 Microsoft Word 中的真实渲染页（非概念效果图）", fill=(148, 163, 184), font=f_sub)
 
     # 左右分栏卡片背景
     # 左栏（Before）
@@ -460,7 +460,7 @@ def build_before_after_image(clean_docx: Path, output_png: Path) -> None:
     # 右栏（After）
     draw.rounded_rectangle([676, 124, 1888, 1016], radius=16, fill=(236, 253, 245), outline=(16, 185, 129), width=2)
     draw.rounded_rectangle([694, 140, 1870, 186], radius=8, fill=(5, 150, 105))
-    draw.text((712, 149), "[一键成品] FairyReport 导出 .docx（正式封面 + 标准三线表 + 跨章对账 + GB/T 7714 参考文献）", fill=(255, 255, 255), font=f_badge)
+    draw.text((712, 149), "[一键成品] FairyReport 导出 .docx（正式封面 + 规范技术经济表格 + 跨章对账 + GB/T 7714 参考文献）", fill=(255, 255, 255), font=f_badge)
 
     def paste_page(img: Image.Image, x: int, y: int, target_h: int, max_w: int) -> tuple[int, int]:
         scale = min(target_h / img.height, max_w / img.width)
@@ -483,7 +483,7 @@ def build_before_after_image(clean_docx: Path, output_png: Path) -> None:
     draw.rectangle([0, 1032, canvas_w, canvas_h], fill=(241, 245, 249))
     draw.text(
         (48, 1044),
-        "【开源功能演示模拟样稿】所有建设主体与投资财务参数均为教学测试模拟数据，非真实项目批复文件，不构成任何投资建议。",
+        "【功能演示模拟样稿】所有建设主体与投资财务参数均为教学测试模拟数据，非真实项目批复文件，不构成任何投资建议。",
         fill=(71, 85, 105),
         font=f_foot,
     )

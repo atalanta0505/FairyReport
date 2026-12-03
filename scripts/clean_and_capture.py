@@ -346,39 +346,49 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
 
 
 def build_highlight_gif() -> None:
-    """用 Pillow + ffmpeg 两步调色板压制 8 秒超高清晰度局部特写 GIF（< 3 MB）。"""
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise FileNotFoundError("未找到 ffmpeg，无法生成 GIF")
-
+    """用 Pillow 生成 6 帧全流程高清 GIF（严格 1:1 对齐软件五步法 + 成品交付对比，每帧独立 256 色调色板）。"""
     slides_spec = [
         (
             DOCS_IMAGES / "step1_materials.png",
-            "Step 1 · 本地底稿离线入库（数据 100% 留本地）",
-            "拖入 PDF / Word / Excel / Markdown 工程底稿，离线切片入库",
+            "Step 1 / 5 · 项目与资料：本地底稿离线切片入库",
+            "拖入 Word / Excel / PDF / Markdown 工程底稿，离线向量建库、数据 100% 留存本机",
             (29, 78, 216),
-            2.0,
+            2200,
+        ),
+        (
+            DOCS_IMAGES / "step2_outline.png",
+            "Step 2 / 5 · 模板与大纲：15 类标准模板与骨架锁定",
+            "内置可研、项目建议书、智库专报等 15 类标准报告大纲，锁定章节层级不跑偏",
+            (14, 116, 144),
+            2200,
         ),
         (
             DOCS_IMAGES / "step3_writing.png",
-            "Step 2 · 骨架锁定撰文 + 标准三线表 + 溯源胶囊",
-            "按行业标准大纲撰写正文，数据自动挂载来源与标准工程三线表",
+            "Step 3 / 5 · 章节写作：多源检索流式撰文与规范表格",
+            "自动融合本地底稿与权威检索，正文挂载来源溯源胶囊与规范技术经济表格",
             (5, 150, 105),
-            2.2,
+            2400,
+        ),
+        (
+            DOCS_IMAGES / "step4_review.png",
+            "Step 4 / 5 · 审阅修改：专家多维诊断与段落级精准修复",
+            "智能排查跨章数值冲突与合规缺项，支持定位原文单点修订与逐项销号",
+            (217, 119, 6),
+            2400,
         ),
         (
             DOCS_IMAGES / "step5_export.png",
-            "Step 3 · 毫秒级揪出跨章数字打架（1.2 亿元 vs 10,500 万元）",
-            "自动跨单位换算比对总投资与工期，红框精准定位前后矛盾并核验引用",
+            "Step 5 / 5 · 成果导出：跨章指标自洽核验与 Word 交付",
+            "自动换算单位拦截 1.2 亿元 vs 10,500 万元冲突，按 GB/T 7714 编号参考文献",
             (220, 38, 38),
-            2.8,
+            2800,
         ),
         (
             DOCS_IMAGES / "before_after_docx.png",
-            "Step 4 · 一键编译出版级三线表 Word（.docx）",
-            "自动生成正式封面、目录、标准三线表与 GB/T 7714 参考文献",
+            "成果对比 · 通用 AI 粘贴 VS FairyReport 规范 Word 导出",
+            "正式封面、自动目录、规范技术经济表格与参考文献一步到位",
             (15, 23, 42),
-            2.6,
+            2800,
         ),
     ]
 
@@ -388,54 +398,53 @@ def build_highlight_gif() -> None:
     bar_h = 74
     img_h = out_h - bar_h
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        concat_lines: list[str] = []
-        for idx, (img_path, title, sub, color, duration) in enumerate(slides_spec):
-            src = Image.open(img_path).convert("RGB")
-            resized = src.resize((out_w, img_h), Image.Resampling.LANCZOS)
+    quantized_frames: list[Image.Image] = []
+    durations_ms: list[int] = []
+    for img_path, title, sub, color, duration_ms in slides_spec:
+        if not img_path.exists():
+            raise FileNotFoundError(f"缺少动图素材截图: {img_path}")
+        src = Image.open(img_path).convert("RGB")
+        # before_after_docx.png 自带顶部 102px 深色标题栏，嵌进动图时裁掉自带顶栏避免双顶栏叠压
+        if img_path.name == "before_after_docx.png" and src.height > 200:
+            src = src.crop((0, 104, src.width, src.height))
+            frame = Image.new("RGB", (out_w, out_h), (248, 250, 252))
+            scale = min(out_w / src.width, img_h / src.height)
+            tw, th = int(src.width * scale), int(src.height * scale)
+            resized = src.resize((tw, th), Image.Resampling.LANCZOS)
+            paste_x = (out_w - tw) // 2
+            paste_y = bar_h + (img_h - th) // 2
+        else:
             frame = Image.new("RGB", (out_w, out_h), (255, 255, 255))
-            draw = ImageDraw.Draw(frame)
-            draw.rectangle([0, 0, out_w, bar_h], fill=color)
-            draw.text((28, 10), title, fill=(255, 255, 255), font=f_head)
-            draw.text((28, 44), sub + "  |  开源功能演示模拟样稿", fill=(226, 232, 240), font=f_sub)
-            frame.paste(resized, (0, bar_h))
+            resized = src.resize((out_w, img_h), Image.Resampling.LANCZOS)
+            paste_x, paste_y = 0, bar_h
 
-            frame_png = tmp_dir / f"slide_{idx}.png"
-            frame.save(str(frame_png), optimize=True)
-            concat_lines.append(f"file '{frame_png.as_posix()}'")
-            concat_lines.append(f"duration {duration:.1f}")
-        # ffmpeg concat demuxer 要求末帧重复一次
-        concat_lines.append(f"file '{(tmp_dir / f'slide_{len(slides_spec)-1}.png').as_posix()}'")
-        list_file = tmp_dir / "slides.txt"
-        list_file.write_text("\n".join(concat_lines), encoding="utf-8")
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle([0, 0, out_w, bar_h], fill=color)
+        draw.text((28, 10), title, fill=(255, 255, 255), font=f_head)
+        draw.text((28, 44), sub + "  |  功能演示模拟样稿", fill=(226, 232, 240), font=f_sub)
+        frame.paste(resized, (paste_x, paste_y))
 
-        palette = tmp_dir / "palette.png"
-        out_gif = DOCS_IMAGES / "demo_highlight.gif"
-
-        subprocess.run(
-            [
-                ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-                "-vf", "fps=4,scale=1280:-1:flags=lanczos,palettegen=max_colors=192:stats_mode=diff",
-                str(palette),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        # 每帧独立自适应 256 色调色板（无抖动噪点，UI 文字与表格线条更锐利）
+        q_frame = frame.quantize(
+            colors=256,
+            method=Image.Quantize.MEDIANCUT,
+            dither=Image.Dither.NONE,
         )
-        subprocess.run(
-            [
-                ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-                "-i", str(palette),
-                "-lavfi", "fps=4,scale=1280:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3",
-                str(out_gif),
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        size_kb = out_gif.stat().st_size // 1024
-        print(f"[OK] Generated crisp highlight GIF: {out_gif} ({size_kb} KB)")
+        quantized_frames.append(q_frame)
+        durations_ms.append(duration_ms)
+
+    out_gif = DOCS_IMAGES / "demo_highlight.gif"
+    quantized_frames[0].save(
+        str(out_gif),
+        save_all=True,
+        append_images=quantized_frames[1:],
+        duration=durations_ms,
+        loop=0,
+        disposal=2,
+        optimize=True,
+    )
+    size_kb = out_gif.stat().st_size // 1024
+    print(f"[OK] Generated crisp 6-slide highlight GIF: {out_gif} ({size_kb} KB, {len(quantized_frames)} frames)")
 
 
 def _terminate_tree(proc: subprocess.Popen | None) -> None:
