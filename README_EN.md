@@ -14,7 +14,7 @@
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-FairyReport-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
 [![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.5-success.svg)](https://101.42.9.223/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://101.42.9.223/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**🚀 Gitee Mirror**](https://gitee.com/atalanta0505/FairyReport) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://101.42.9.223/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
 
 </div>
 

@@ -18,11 +18,11 @@
 
 ### 方式 B：轻量化 Python 源码安装（免下 407 MB，国内清华源秒装）
 
-如果你只需要 **15 类报告大纲 + 跨章数值自洽核验 + 出版级三线表 Word 编译 + 权威联网检索**，核心 MCP 依赖已与重型本地向量模型解耦，使用国内 Gitee 镜像与清华 PyPI 源几秒即可安装完毕：
+如果你只需要 **15 类报告大纲 + 跨章数值自洽核验 + 出版级三线表 Word 编译 + 权威联网检索**，核心 MCP 依赖已与重型本地向量模型解耦，克隆源码后使用清华 PyPI 源几秒即可安装完毕：
 
 ```bash
-# 1. 从国内 Gitee 极速镜像（或 GitHub）克隆代码
-git clone https://gitee.com/atalanta0505/FairyReport.git
+# 1. 从 GitHub 克隆代码
+git clone https://github.com/atalanta0505/FairyReport.git
 cd FairyReport
 
 # 2. 创建并激活虚拟环境（推荐 Python >= 3.10）
