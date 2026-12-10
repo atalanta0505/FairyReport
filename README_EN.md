@@ -5,7 +5,7 @@
 # FairyReport 🧚‍♂️
 
 **Local-First Structured Consulting & Engineering Report Workbench + Zero-Key MCP Server**  
-*Developed by Beijing New Era Jiantou Digital Intelligence Technology Co., Ltd. R&D Team · Open-Sourced as a Public-Interest Tool for the Engineering Consulting Industry (MIT License)*
+*Independently Developed Open-Source Project · Shared Freely for the Engineering Consulting Industry (MIT License)*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Desktop-Tauri_2_%2B_Vue_3-24c8db.svg)](desktop/)

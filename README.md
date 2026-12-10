@@ -5,7 +5,7 @@
 # FairyReport 🧚‍♂️
 
 **本地优先的智能工程咨询报告工作台 & 零 Key 国产 MCP 工具链**  
-*北京新纪元建投数智科技有限公司研发团队自主研发 · 面向中国工程咨询协会及全行业公益开放共享（MIT 开源协议）*
+*个人独立原创开发 · 面向工程咨询行业免费开放共享（MIT 开源协议）*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Desktop-Tauri_2_%2B_Vue_3-24c8db.svg)](desktop/)
@@ -252,4 +252,4 @@ powershell -NoProfile -File scripts\verify.ps1
 
 ## 📄 开源许可证
 
-本项目由 **北京新纪元建投数智科技有限公司研发团队** 自主研发并基于 [MIT License](LICENSE) 作为公益项目面向工程咨询行业免费开源共享。官方网站与版本更新详见 [https://fairywords.com/](https://fairywords.com/)，欢迎全行业同仁免费使用与交流指正！
+本项目由个人独立原创开发，基于 [MIT License](LICENSE) 面向工程咨询行业免费开源共享。官方网站与版本更新详见 [https://fairywords.com/](https://fairywords.com/)，欢迎全行业同仁免费使用与交流指正！
