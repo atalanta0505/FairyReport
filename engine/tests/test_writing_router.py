@@ -671,6 +671,82 @@ def test_llm_chat_stream_iter_with_thought(fast_retries):
     set_llm_transport(None)
 
 
+def test_test_llm_probe_endpoint_and_chapter_stream_402_message(client, installed_pack):
+    """验证 /writing/test-llm 探针正常通过与 402 余额不足拦截，以及流式章节写作 SSE 透传友好 402 提示。"""
+    _set_llm(LLMStub(content="就绪"))
+    ok_resp = client.post("/writing/test-llm", json={"llm_config": LLM_CONFIG})
+    assert ok_resp.status_code == 200, ok_resp.text
+    ok_data = ok_resp.json()
+    assert ok_data["ok"] is True
+    assert ok_data["model"] == "m"
+    assert ok_data["latency_ms"] >= 1
+
+    set_llm_transport(
+        httpx.MockTransport(
+            lambda req: httpx.Response(
+                402,
+                json={"error": {"message": "Insufficient Balance"}},
+            )
+        )
+    )
+    err_resp = client.post("/writing/test-llm", json={"llm_config": LLM_CONFIG})
+    assert err_resp.status_code == 402
+    assert "大模型账户余额不足（上游返回 402）" in err_resp.json()["detail"]
+
+    sse_resp = client.post(
+        "/writing/chapter",
+        json={
+            "project": "",
+            "report_type": "可行性研究报告",
+            "outline_md": _outline_md(),
+            "chapter_seq": 1,
+            "stream": True,
+            "llm_config": LLM_CONFIG,
+        },
+    )
+    assert sse_resp.status_code == 200
+    assert "大模型账户余额不足（上游返回 402）" in sse_resp.text
+    set_llm_transport(None)
+
+
+def test_chapter_4_feasibility_study_e2e_after_chapter_2_and_3(client):
+    """端到端复现 ISSUE-003 用户场景：可研写完第 2、3 章后撰写第 4 章（流式 SSE 与非流式 JSON）不报 ch_pattern NameError。"""
+    from engine.app.writing import templates_loader as tmpl
+
+    fe_outline = tmpl.get_template_outline_md("可行性研究报告")
+    assert fe_outline and "3.2.1 建设规模方案比选" in fe_outline
+
+    stub = _set_llm(LLMStub(content="# 第四章 项目选址与要素保障\n\n## 4.1 项目选址或选线\n\n选址论证正文。"))
+    payload = {
+        "project": "",
+        "report_type": "可行性研究报告",
+        "outline_md": fe_outline,
+        "chapter_seq": 4,
+        "topic": "某县粮食储备仓储建设项目（模拟示例）",
+        "predecessor_chapters": {
+            "2": "# 第二章 项目建设背景和必要性\n\n建设背景正文。",
+            "3": "# 第三章 项目需求分析与产出方案\n\n推荐方案一（总仓容 10 万吨）作为锁定规模方案。",
+        },
+        "llm_config": LLM_CONFIG,
+    }
+
+    sse_resp = client.post("/writing/chapter", json={**payload, "stream": True})
+    assert sse_resp.status_code == 200
+    assert "ch_pattern" not in sse_resp.text
+    assert '"error"' not in sse_resp.text
+    assert "data: [DONE]" in sse_resp.text
+    assert "选址论证正文" in sse_resp.text
+
+    sent_prompt = json.loads(stub.requests[-1].content)["messages"][-1]["content"]
+    assert "🔒 跨章方案锁定（全局约束）" in sent_prompt
+    assert "第三章 项目需求分析与产出方案 → 3.2.1 建设规模方案比选" in sent_prompt
+
+    json_resp = client.post("/writing/chapter", json={**payload, "stream": False})
+    assert json_resp.status_code == 200, json_resp.text
+    assert "选址论证正文" in json_resp.json()["chapter_text"]
+    set_llm_transport(None)
+
+
 
 
 

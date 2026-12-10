@@ -141,8 +141,8 @@ def build_pack(out_dir: str, source: str = None, stub: bool = False) -> dict:
     # 2. 分块
     chunks = _build_chunks(literature)
 
-    # 3. 嵌入器
-    embedder = DeterministicStubEmbedder() if stub else FastEmbedEmbedder()
+    # 3. 嵌入器（官方离线知识包构建严禁静默降级至词汇哈希空间）
+    embedder = DeterministicStubEmbedder() if stub else FastEmbedEmbedder(allow_fallback=False)
 
     # 4. 写 chroma 到临时目录
     work = Path(tempfile.mkdtemp(prefix="frl_build_"))

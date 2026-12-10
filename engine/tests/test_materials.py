@@ -270,3 +270,115 @@ def test_upload_unsupported_extension_returns_415(client):
     assert resp.status_code == 415
 
 
+def test_ingest_docx_succeeds_via_fallback_when_onnxruntime_dll_fails(
+    client, monkeypatch, tmp_path
+):
+    """复现用户反馈场景：当 onnxruntime_pybind11_state 报 WinError 1114 时，.docx 自动降级成功入库并可检索。"""
+    from unittest.mock import patch
+
+    from engine.app.embedding import FastEmbedEmbedder, set_embedder
+    from engine.app.generic.store import GenericStore
+    from engine.app.writing.rag import query_rag
+    from engine.tools.build_generic_pack import build_pack
+
+    # 先安装一份 stub 通用知识包，验证降级模式下不会跨向量空间误查 generic_kb
+    generic_src = os.path.join(os.path.dirname(__file__), "fixtures", "generic_source")
+    pack_out = tmp_path / "generic_pack_out"
+    manifest = build_pack(str(pack_out), source=generic_src, stub=True)
+    GenericStore._install_from_zip_bytes(
+        (pack_out / "pack.zip").read_bytes(), version=manifest["version"]
+    )
+
+    dll_err = ImportError(
+        "DLL load failed while importing onnxruntime_pybind11_state: 动态链接库(DLL)初始化例程失败。"
+    )
+    degrading_embedder = FastEmbedEmbedder(allow_fallback=True)
+    set_embedder(degrading_embedder)
+
+    name = _make_project(client, "p_docx_dll_fallback")
+    with patch("fastembed.TextEmbedding", side_effect=dll_err):
+        resp = client.post(
+            f"/projects/{name}/materials/ingest",
+            json={"file_paths": [fixture_path("sample.docx")]},
+        )
+
+    assert resp.status_code == 200
+    results = resp.json()
+    assert len(results) == 1
+    assert results[0]["status"] == "ok", results
+    assert results[0]["chunk_count"] > 0
+    assert degrading_embedder.is_degraded is True
+
+    store = ProjectVectorStore.get(name, settings.vector_dir(name))
+    sample_meta = store.collection.get(limit=1, include=["metadatas"])["metadatas"][0]
+    assert sample_meta.get("embed_mode") == "lexical_hash"
+
+    # 降级模式下检索：应命中项目底稿【源:sample.docx】，且安全跳过跨空间的【标:...】通用规程向量库
+    rag_out = query_rag(
+        project_name=name,
+        query_text="项目测试内容",
+        include_generic=True,
+        include_web=False,
+    )
+    assert "【源:sample.docx】" in rag_out
+    assert "【标:" not in rag_out
+    assert GenericStore.query("可行性研究") == []
+
+
+def test_ingest_unhandled_dll_error_formats_actionable_vc_redist_hint(client):
+    """当显式关闭自动降级并抛出 onnxruntime DLL 初始化错误时，返回带 vc_redist.x64.exe 的中文排障提示。"""
+    from unittest.mock import patch
+
+    from engine.app.embedding import FastEmbedEmbedder, set_embedder
+
+    set_embedder(FastEmbedEmbedder(allow_fallback=False))
+    name = _make_project(client, "p_dll_hint")
+    dll_err = ImportError(
+        "DLL load failed while importing onnxruntime_pybind11_state: 动态链接库(DLL)初始化例程失败。"
+    )
+    with patch("fastembed.TextEmbedding", side_effect=dll_err):
+        resp = client.post(
+            f"/projects/{name}/materials/ingest",
+            json={"file_paths": [fixture_path("sample.docx")]},
+        )
+
+    assert resp.status_code == 200
+    res = resp.json()[0]
+    assert res["status"] == "error"
+    assert "vc_redist.x64.exe" in res["error"]
+    assert "VC++" in res["error"]
+
+
+def test_query_rag_aligns_legacy_lexical_hash_collection_after_runtime_recovery(
+    client, tmp_path
+):
+    """历史在降级模式入库的项目，后续环境恢复正常 embedder 后检索仍自动对齐至 lexical_hash 空间。"""
+    from engine.app.embedding import DeterministicStubEmbedder, LexicalHashEmbedder, set_embedder
+    from engine.app.writing.rag import query_rag
+
+    doc_path = tmp_path / "储能投资估算底稿.md"
+    doc_path.write_text(
+        "# 共享储能电站投资估算\n\n本项目建设 50MW/100MWh 磷酸铁锂储能系统，工程总投资 18600 万元。\n",
+        encoding="utf-8",
+    )
+
+    set_embedder(LexicalHashEmbedder())
+    name = _make_project(client, "p_cross_session_align")
+    resp = client.post(
+        f"/projects/{name}/materials/ingest",
+        json={"file_paths": [str(doc_path)]},
+    )
+    assert resp.json()[0]["status"] == "ok"
+
+    # 模拟用户重启电脑装好 VC++ 后恢复为非降级嵌入器
+    set_embedder(DeterministicStubEmbedder())
+    rag_out = query_rag(
+        project_name=name,
+        query_text="磷酸铁锂储能系统 工程总投资 18600 万元",
+        include_generic=False,
+        include_web=False,
+    )
+    assert "【源:储能投资估算底稿.md】" in rag_out
+    assert "18600" in rag_out
+
+

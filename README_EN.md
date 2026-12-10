@@ -12,9 +12,9 @@
 [![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-FairyReport-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.5-success.svg)](https://101.42.9.223/download)
+[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.6-success.svg)](https://fairywords.com/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://101.42.9.223/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://fairywords.com/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
 
 </div>
 
@@ -49,7 +49,7 @@ Drafting 30,000–50,000 word consulting, engineering, and investment reports wi
 ## 🔌 Use as an MCP Server (Zero Extra API Key)
 
 ### Option A: Zero-Python Windows Portable Package
-Download and extract the Windows portable archive from [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5), then register `fairyreport-engine.exe` in your MCP client:
+Download and extract the Windows portable archive from [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6), then register `fairyreport-engine.exe` in your MCP client:
 
 ```json
 {

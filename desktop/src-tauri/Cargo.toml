@@ -1,6 +1,6 @@
 [package]
 name = "fairyreport-desktop"
-version = "1.6.5"
+version = "1.6.6"
 description = "FairyReport 桌面壳（Tauri 2）"
 edition = "2021"
 

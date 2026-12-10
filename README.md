@@ -12,9 +12,9 @@
 [![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-斐语报告-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.6.5_免安装-success.svg)](https://101.42.9.223/download)
+[![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.6.6_免安装-success.svg)](https://fairywords.com/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 官方网站与在线手册**](https://101.42.9.223/) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | [**📄 直接预览 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 官方网站与在线手册**](https://fairywords.com/) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) | [**📄 直接预览 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
 
 </div>
 
@@ -53,7 +53,7 @@
    - **类型**：`STDIO`
    - **命令**：`D:/Tools/FairyReport/fairyreport-engine.exe`（参数填 `--mcp`）
 
-#### 推荐接入 B：极速轻量化 Python 方式（仅装核心工具，免下 407 MB 大包）
+#### 推荐接入 B：极速轻量化 Python 方式（仅装核心工具，免下 405 MB 大包）
 如果你只需要 **15 类报告蓝图 + 跨章数值核验 + 出版级三线表 Word 导出 + 权威联网检索**，无需安装重型本地向量模型（核心依赖已与 `[rag]` 扩展解耦，清华源秒装）：
 
 ```bash
@@ -117,14 +117,14 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 | 下载渠道 | 获取方式 | 说明 | 包体大小 |
 | :--- | :--- | :--- | :---: |
-| **🌐 官方网站下载页（HTTPS）** | [https://101.42.9.223/download](https://101.42.9.223/download) | 图文指引、样稿预览与 SHA-256 校验码 | `407 MB` |
-| **📦 GitHub Releases（推荐直链）** | [下载 FairyReport v1.6.5 便携包](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) | 官方 HTTPS 通道，附完整 SHA-256 校验值 | `407 MB` |
-| **⚡ 夸克网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.5-Windows-x64.zip](https://pan.quark.cn/s/e5c9d5a33c8c) | 免提取码 | `407 MB` |
-| **☁️ 百度网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.5-Windows-x64.zip](https://pan.baidu.com/s/1IroAZAqSjjhP2hbhPoI7ZA?pwd=t8ii) | 提取码：`t8ii` | `407 MB` |
+| **🌐 官方网站下载页（HTTPS）** | [https://fairywords.com/download](https://fairywords.com/download) | 图文指引、样稿预览与 SHA-256 校验码 | `405 MB` |
+| **📦 GitHub Releases（推荐直链）** | [下载 FairyReport v1.6.6 便携包](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) | 官方 HTTPS 通道，附完整 SHA-256 校验值 | `405 MB` |
+| **⚡ 夸克网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.6-Windows-x64.zip](https://pan.quark.cn/s/e5c9d5a33c8c) | 免提取码 | `405 MB` |
+| **☁️ 百度网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.6-Windows-x64.zip](https://pan.baidu.com/s/1IroAZAqSjjhP2hbhPoI7ZA?pwd=t8ii) | 提取码：`t8ii` | `405 MB` |
 
 > [!TIP]
 > **下载前必看 2 条实用提示**：
-> 1. **为什么压缩包有 407 MB？** 便携包已完整内置独立 Python 运行时与 **`~150 MB` 离线中文语义向量模型**，无需在电脑上安装 Python 或连外网下载模型，解压双击 `FairyReport.exe` 即可离线建库。
+> 1. **为什么压缩包有 405 MB**？便携包已完整内置独立 Python 运行时与 **`~150 MB` 离线中文语义向量模型**，无需在电脑上安装 Python 或连外网下载模型，解压双击 `FairyReport.exe` 即可离线建库。
 > 2. **首次双击安全提示放行**：因开源个人项目未采购商业代码签名证书，Windows Defender 首次运行时可能弹出“已保护你的电脑”，点击 **「更多信息」➔「仍要运行」** 即可正常启动（下载前可按 Release 内的 SHA-256 核对文件完整性）。
 
 > **三步开工**：① 解压压缩包 ➔ ② 双击 `FairyReport.exe` ➔ ③ 右上角「设置」填入你自己的国产大模型 API Key（原生支持 **DeepSeek、通义千问 Qwen、Kimi、硅基流动** 及任意兼容标准接口协议的本地/私有化模型，[点击查看 3 步获取密钥指引](docs/USER_GUIDE.md#四系统设置与大模型配置)）。
@@ -252,4 +252,4 @@ powershell -NoProfile -File scripts\verify.ps1
 
 ## 📄 开源许可证
 
-本项目由 **北京新纪元建投数智科技有限公司研发团队** 自主研发并基于 [MIT License](LICENSE) 作为公益项目面向工程咨询行业免费开源共享。官方网站与版本更新详见 [https://101.42.9.223/](https://101.42.9.223/)，欢迎全行业同仁免费使用与交流指正！
+本项目由 **北京新纪元建投数智科技有限公司研发团队** 自主研发并基于 [MIT License](LICENSE) 作为公益项目面向工程咨询行业免费开源共享。官方网站与版本更新详见 [https://fairywords.com/](https://fairywords.com/)，欢迎全行业同仁免费使用与交流指正！

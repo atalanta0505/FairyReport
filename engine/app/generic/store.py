@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -173,7 +174,15 @@ class GenericStore:
                 zf.extractall(tmp_dir)
                 if final_dir.exists():
                     safe_rmtree(final_dir, ignore_errors=True)
-                os.replace(tmp_dir, final_dir)
+                for attempt in range(5):
+                    try:
+                        os.replace(tmp_dir, final_dir)
+                        break
+                    except PermissionError:
+                        if attempt == 4:
+                            raise
+                        gc.collect()
+                        time.sleep(0.1)
                 for child in versions_dir.iterdir():
                     if child.is_dir() and child != final_dir and not child.name.endswith(".tmp"):
                         safe_rmtree(child, ignore_errors=True)
@@ -245,7 +254,10 @@ class GenericStore:
         col = cls._get_collection()
         if col is None:
             raise GenericNotInstalled("通用知识未安装")
-        emb = get_embedder().encode([text])[0]
+        embedder = get_embedder()
+        emb = embedder.encode([text])[0]
+        if getattr(embedder, "is_degraded", False):
+            return []
         res = col.query(query_embeddings=[emb], n_results=max(1, n))
         docs = (res.get("documents") or [[]])[0]
         metas = (res.get("metadatas") or [[]])[0]

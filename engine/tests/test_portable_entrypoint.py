@@ -89,3 +89,25 @@ def test_entrypoint_dispatch_routes_to_fastapi_engine_by_default(monkeypatch):
     dispatch(["--port", "8001"])
 
     assert captured["argv"] == ["fairyreport-engine.exe", "--port", "8001"]
+
+
+def test_entrypoint_dispatch_preloads_ort_without_stdout_pollution(monkeypatch, capsys):
+    preload_calls: list[bool] = []
+
+    import engine.app.embedding as emb_mod
+
+    def _spy_preload(*args, **kwargs):
+        preload_calls.append(True)
+        return []
+
+    monkeypatch.setattr(emb_mod, "preload_windows_ort_dlls", _spy_preload)
+
+    fake_mcp = types.ModuleType("engine.mcp_server")
+    fake_mcp.main = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "engine.mcp_server", fake_mcp)
+    monkeypatch.setattr(sys, "argv", ["fairyreport-engine.exe"])
+
+    dispatch(["--mcp"])
+
+    assert len(preload_calls) == 1
+    assert capsys.readouterr().out == ""

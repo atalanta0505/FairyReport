@@ -69,11 +69,17 @@ class ProjectVectorStore:
             _sanitize_collection_name(project_name)
         )
 
-    def upsert(self, chunks: list[dict], embeddings: list[list[float]]) -> None:
+    def upsert(
+        self,
+        chunks: list[dict],
+        embeddings: list[list[float]],
+        embed_mode: str | None = None,
+    ) -> None:
         """upsert 幂等写入（source_id 为键构建稳定 ID）。
 
         chunks: [{"text", "source", "source_id", "doc_id", "index"}, ...]
         embeddings: 与 chunks 等长的向量列表。
+        embed_mode: 可选的向量空间标识（如 "fastembed" / "lexical_hash"），用于检索期对齐。
         """
         if not chunks:
             return
@@ -84,14 +90,15 @@ class ProjectVectorStore:
         for i, c in enumerate(chunks):
             sid = c.get("source_id", c.get("source", "unknown"))
             ids.append(f"{sid}_{i}")
-            metadatas.append(
-                {
-                    "source": c.get("source", ""),
-                    "source_id": sid,
-                    "doc_id": c.get("doc_id", -1),
-                    "index": i,
-                }
-            )
+            meta = {
+                "source": c.get("source", ""),
+                "source_id": sid,
+                "doc_id": c.get("doc_id", -1),
+                "index": i,
+            }
+            if embed_mode:
+                meta["embed_mode"] = str(embed_mode)
+            metadatas.append(meta)
 
         self.collection.upsert(
             embeddings=embeddings,

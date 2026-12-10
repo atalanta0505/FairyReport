@@ -56,7 +56,7 @@ from .app.materials.router import _process_file
 from .app.materials.vectorstore import ProjectVectorStore
 from .app.writing import templates_loader as tmpl
 from .app.writing.context_verifier import run_full_context_verification
-from .app.writing.llm_client import LLMClient
+from .app.writing.llm_client import LLMClient, LLMError
 from .app.writing.prompts import REPORT_TYPES, REPORT_WORD_LIMITS
 from .app.writing.rag import query_rag
 from .app.writing.writer import (
@@ -549,20 +549,27 @@ def draft_chapter_with_engine(
     budget = tmpl.get_chapter_word_budget(report_type, chapter_seq) or tmpl.get_chapter_word_limit(report_type)
     is_sum = tmpl.is_summary_chapter(report_type, chapter_seq)
 
-    llm = LLMClient({"api_key": api_key, "base_url": base_url, "model": model_name})
-    writer = ChapterWriter(llm=llm, report_type=report_type)
-    chapter_md = writer.write_chapter(
-        chapter_title=chapter_title,
-        outline_md=outline_md,
-        predecessor_chapters=predecessor_chapters or {},
-        rag_context=rag_context,
-        topic=topic,
-        writing_hint=writing_hint,
-        report_name=proj_name,
-        chapter_budget=budget,
-        is_summary=is_sum,
-        chapter_seq=chapter_seq,
-    )
+    try:
+        llm = LLMClient({"api_key": api_key, "base_url": base_url, "model": model_name})
+        writer = ChapterWriter(llm=llm, report_type=report_type)
+        chapter_md = writer.write_chapter(
+            chapter_title=chapter_title,
+            outline_md=outline_md,
+            predecessor_chapters=predecessor_chapters or {},
+            rag_context=rag_context,
+            topic=topic,
+            writing_hint=writing_hint,
+            report_name=proj_name,
+            chapter_budget=budget,
+            is_summary=is_sum,
+            chapter_seq=chapter_seq,
+        )
+    except LLMError as exc:
+        return {
+            "status": "error",
+            "http_status": exc.status_code,
+            "error": exc.detail,
+        }
     cleaned_md = normalize_chapter_markdown(chapter_md)
     return {
         "status": "ok",

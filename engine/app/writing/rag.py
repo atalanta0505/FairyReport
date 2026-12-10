@@ -14,7 +14,7 @@ import logging
 import re
 
 from ..config import settings
-from ..embedding import get_embedder
+from ..embedding import LexicalHashEmbedder, get_embedder
 from ..generic.store import GenericStore
 from ..materials.vectorstore import ProjectVectorStore
 from . import web_search
@@ -101,6 +101,19 @@ def extract_smart_web_query(
     return query or (project_name or chapter_title or "产业政策规划").strip()
 
 
+def _detect_collection_embed_mode(collection) -> str | None:
+    """探测向量集合首条切片记录的 embed_mode 元数据（无记录或旧版未标记时返回 None）。"""
+    try:
+        sample = collection.get(limit=1, include=["metadatas"])
+        metas = sample.get("metadatas") or []
+        if metas and isinstance(metas[0], dict):
+            mode = metas[0].get("embed_mode")
+            return str(mode) if mode else None
+    except Exception:
+        pass
+    return None
+
+
 def query_rag(
     project_name: str,
     query_text: str,
@@ -143,14 +156,36 @@ def query_rag(
                 project_name, settings.vector_dir(project_name)
             )
             if store.count() > 0:
-                emb = get_embedder().encode([vector_query])[0]
-                res = store.collection.query(query_embeddings=[emb], n_results=n_results)
-                docs = (res.get("documents") or [[]])[0]
-                metas = (res.get("metadatas") or [[]])[0]
-                for doc, meta in zip(docs, metas):
-                    meta = meta or {}
-                    source = meta.get("source", "项目底稿")
-                    results.append(f"【源:{source}】: {doc}")
+                embedder = get_embedder()
+                col_mode = _detect_collection_embed_mode(store.collection)
+                proj_emb: list[float] | None = None
+
+                # 先触发一次当前 embedder 编码（若懒加载触发无损降级，is_degraded/embed_mode 将在此更新）
+                cur_vec = embedder.encode([vector_query])[0]
+                cur_mode = getattr(embedder, "embed_mode", "fastembed")
+                is_degraded = bool(getattr(embedder, "is_degraded", False))
+                if not is_degraded:
+                    emb = cur_vec
+
+                if col_mode == "lexical_hash" and cur_mode != "lexical_hash":
+                    # 兼容历史降级模式入库的项目底稿：自动对齐至词汇特征哈希空间检索
+                    proj_emb = LexicalHashEmbedder().encode([vector_query])[0]
+                elif col_mode == "fastembed" and is_degraded:
+                    _logger.warning(
+                        "项目 '%s' 底稿库由神经网络向量构建，当前环境降级为词汇哈希模式，已跳过跨空间检索（可点击「扫描本地资料」重建索引）",
+                        project_name,
+                    )
+                else:
+                    proj_emb = cur_vec
+
+                if proj_emb is not None:
+                    res = store.collection.query(query_embeddings=[proj_emb], n_results=n_results)
+                    docs = (res.get("documents") or [[]])[0]
+                    metas = (res.get("metadatas") or [[]])[0]
+                    for doc, meta in zip(docs, metas):
+                        meta = meta or {}
+                        source = meta.get("source", "项目底稿")
+                        results.append(f"【源:{source}】: {doc}")
     except Exception as e:
         _logger.warning("项目库检索失败: %s", e)
 
@@ -159,15 +194,21 @@ def query_rag(
         try:
             gen_col = GenericStore._get_collection()
             if gen_col and gen_col.count() > 0:
-                if emb is None:
-                    emb = get_embedder().encode([vector_query])[0]
-                res = gen_col.query(query_embeddings=[emb], n_results=n_results)
-                docs = (res.get("documents") or [[]])[0]
-                metas = (res.get("metadatas") or [[]])[0]
-                for idx, doc in enumerate(docs):
-                    meta = metas[idx] if idx < len(metas) and metas[idx] else {}
-                    title = meta.get("title") or meta.get("name") or meta.get("source") or "行业标准与技术规程"
-                    results.append(f"【标:{title}】: {doc}")
+                embedder = get_embedder()
+                if emb is None and not getattr(embedder, "is_degraded", False):
+                    candidate = embedder.encode([vector_query])[0]
+                    if not getattr(embedder, "is_degraded", False):
+                        emb = candidate
+                if getattr(embedder, "is_degraded", False):
+                    _logger.warning("当前向量引擎处于纯 Python 词汇哈希降级模式，已跳过通用规程向量库跨空间检索")
+                elif emb is not None:
+                    res = gen_col.query(query_embeddings=[emb], n_results=n_results)
+                    docs = (res.get("documents") or [[]])[0]
+                    metas = (res.get("metadatas") or [[]])[0]
+                    for idx, doc in enumerate(docs):
+                        meta = metas[idx] if idx < len(metas) and metas[idx] else {}
+                        title = meta.get("title") or meta.get("name") or meta.get("source") or "行业标准与技术规程"
+                        results.append(f"【标:{title}】: {doc}")
         except Exception as e:
             _logger.warning("通用规程库检索失败: %s", e)
 

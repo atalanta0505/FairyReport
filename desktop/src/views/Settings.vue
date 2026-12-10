@@ -10,6 +10,7 @@ const saved = ref(false);
 const testingEngine = ref(false);
 const engineTestResult = ref<string>("");
 const fetchingModels = ref(false);
+const testingLlm = ref(false);
 const modelFetchMsg = ref<string>("");
 const customModel = ref(false);
 const DEEPSEEK_GUIDE_URL = "https://api-docs.deepseek.com/zh-cn/";
@@ -59,11 +60,24 @@ async function onFetchModels() {
   fetchingModels.value = true;
   try {
     const list = await settings.fetchRemoteModels();
-    modelFetchMsg.value = `✅ 已成功获取 ${list.length} 个官方模型`;
+    modelFetchMsg.value = `✅ 已成功获取 ${list.length} 个官方模型（提示：模型列表不校验余额，建议点击右侧「⚡ 测试对话与额度」确认可用额度）`;
   } catch (err: any) {
     modelFetchMsg.value = `❌ ${err?.message || "获取模型失败"}`;
   } finally {
     fetchingModels.value = false;
+  }
+}
+
+async function onTestLlm() {
+  modelFetchMsg.value = "";
+  testingLlm.value = true;
+  try {
+    const res = await settings.testLlmConnection(engine.baseUrl);
+    modelFetchMsg.value = `✅ 对话与额度检测通过：模型 ${res.model} 可正常计费生成（响应耗时 ${res.latencyMs} ms）`;
+  } catch (err: any) {
+    modelFetchMsg.value = `❌ ${err?.message || "对话与额度测试失败"}`;
+  } finally {
+    testingLlm.value = false;
   }
 }
 
@@ -166,16 +180,19 @@ async function onTestEngine() {
             <button class="ghost" @click="customModel = false">选已有</button>
           </template>
           <button class="ghost" @click="onResetLlmModel">默认</button>
-          <button class="ghost" :disabled="fetchingModels" @click="onFetchModels">
+          <button class="ghost" :disabled="fetchingModels || testingLlm" @click="onFetchModels">
             {{ fetchingModels ? "拉取中…" : "🔄 获取最新模型" }}
+          </button>
+          <button class="ghost" :disabled="testingLlm || fetchingModels" @click="onTestLlm">
+            {{ testingLlm ? "检测中…" : "⚡ 测试对话与额度" }}
           </button>
         </div>
         <p
           v-if="modelFetchMsg"
           class="field-hint"
           :class="{
-            ok: modelFetchMsg.includes('成功'),
-            err: modelFetchMsg.includes('失败') || modelFetchMsg.includes('请先输入'),
+            ok: modelFetchMsg.startsWith('✅'),
+            err: modelFetchMsg.startsWith('❌'),
           }"
         >
           {{ modelFetchMsg }}

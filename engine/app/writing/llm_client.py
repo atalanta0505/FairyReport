@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Iterator
 from urllib.parse import urlparse
@@ -144,38 +145,175 @@ def _is_retryable_status(status: int) -> bool:
     return status >= 500 or status == 429
 
 
-def _map_error(e: Exception) -> LLMError:
-    """将 httpx/openai 兼容上游异常映射为 LLMError。"""
+_SECRET_TOKEN_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_\-]{6,}|AIza[A-Za-z0-9_\-]{8,})\b")
+
+_QUOTA_EXHAUSTED_MARKERS = (
+    "insufficient balance",
+    "insufficient_balance",
+    "insufficient_quota",
+    "insufficient quota",
+    "insufficient credits",
+    "arrearage",
+    "account is in overdue",
+    "billing_hard_limit",
+    "exceeded your current quota",
+    "余额不足",
+    "可用余额",
+    "欠费",
+    "额度不足",
+)
+
+
+def _sanitize_upstream_message(raw_msg: str, api_key: str = "") -> str:
+    """清洗上游厂商返回的错误详情：脱敏 API Key、剔除 HTML 网关页面并限制长度。"""
+    cleaned = " ".join(str(raw_msg or "").split()).strip()
+    if not cleaned:
+        return ""
+    low = cleaned.lower()
+    if low.startswith(("<!doctype", "<html")) or "<body" in low:
+        return ""
+    if api_key and len(api_key) >= 4 and api_key in cleaned:
+        cleaned = cleaned.replace(api_key, mask_key(api_key))
+    cleaned = _SECRET_TOKEN_RE.sub(lambda m: mask_key(m.group(0)), cleaned)
+    if len(cleaned) > 160:
+        cleaned = cleaned[:157] + "..."
+    return cleaned
+
+
+def _extract_upstream_error_info(
+    resp: httpx.Response | None,
+    api_key: str = "",
+) -> tuple[str, str]:
+    """从上游响应中安全提取 (message, code_or_type)，兼容 OpenAI / DeepSeek / Anthropic / DashScope 等格式。"""
+    if resp is None:
+        return "", ""
+    msg = ""
+    code = ""
+    try:
+        data = resp.json()
+        if isinstance(data, dict):
+            err = data.get("error")
+            if isinstance(err, dict):
+                msg = str(err.get("message") or err.get("detail") or "")
+                code = str(err.get("code") or err.get("type") or "")
+            elif isinstance(err, str):
+                msg = err
+            else:
+                msg = str(data.get("message") or data.get("detail") or "")
+                code = str(data.get("code") or "")
+    except Exception:
+        try:
+            raw_text = (resp.text or "").strip()
+            if raw_text and raw_text.lower() not in ("upstream error", "unauthorized"):
+                msg = raw_text
+        except Exception:
+            pass
+
+    return (
+        _sanitize_upstream_message(msg, api_key=api_key),
+        _sanitize_upstream_message(code, api_key=api_key),
+    )
+
+
+def _is_quota_or_balance_exhausted(status: int, msg: str, code: str) -> bool:
+    """判断是否为账户欠费、余额为 0 或硬性计费配额耗尽。"""
+    if status == 402:
+        return True
+    hay = f"{msg} {code}".lower()
+    return any(marker in hay for marker in _QUOTA_EXHAUSTED_MARKERS)
+
+
+def _is_retryable_http_error(resp: httpx.Response, api_key: str = "") -> bool:
+    """5xx 与瞬时限流 429 可重试；明确为账户欠费/配额耗尽的 429（如 insufficient_quota）立即失败不空等。"""
+    status = resp.status_code
+    if not _is_retryable_status(status):
+        return False
+    if status == 429:
+        msg, code = _extract_upstream_error_info(resp, api_key=api_key)
+        if _is_quota_or_balance_exhausted(status, msg, code):
+            return False
+    return True
+
+
+def _format_upstream_http_error(
+    status: int,
+    resp: httpx.Response | None,
+    api_key: str = "",
+) -> str:
+    """将上游 HTTP 错误码与响应体转译为面向用户的中文可操作排障指引（保留 '上游返回 <status>' 诊断标识）。"""
+    msg, code = _extract_upstream_error_info(resp, api_key=api_key)
+    suffix = f"（平台详情：{msg}）" if msg else ""
+
+    if _is_quota_or_balance_exhausted(status, msg, code):
+        return (
+            f"大模型账户余额不足（上游返回 {status}）：当前 API Key 所属平台账户可用余额为 0、"
+            "未充值或已达消费限额。请登录对应大模型开放平台（如 DeepSeek 平台 https://platform.deepseek.com）"
+            f"查看余额并充值后重试{suffix}"
+        )
+    if status == 401:
+        return (
+            "API Key 无效或已失效（上游返回 401）：请点击右上角「设置」核对 API Key 是否完整复制"
+            f"（无多余空格），并确认 Base URL 与密钥所属平台一致{suffix}"
+        )
+    if status == 403:
+        return (
+            "大模型接口拒绝访问（上游返回 403）：当前 API Key 无权调用所选模型、"
+            f"账号未完成实名认证或网络区域受限{suffix}"
+        )
+    if status == 404:
+        return (
+            "模型名称或接口地址不存在（上游返回 404）：请点击右上角「设置」核对 Base URL，"
+            f"并点击「获取最新模型」重新选择有效的模型 ID{suffix}"
+        )
+    if status == 429:
+        return (
+            "大模型请求过于频繁触发限流（上游返回 429）：自动重试后仍受限，"
+            f"请稍候数十秒再试或切换其他模型{suffix}"
+        )
+    if status in (400, 422):
+        return (
+            f"大模型请求参数被上游拒绝（上游返回 {status}）：请检查所选模型 ID 是否支持对话生成"
+            f"或输入上下文是否超长{suffix}"
+        )
+    if status >= 500:
+        return f"大模型厂商服务端繁忙或临时故障（上游返回 {status}）：已自动重试仍失败，请稍后重试{suffix}"
+    return f"上游返回 {status}{suffix}"
+
+
+def _map_error(e: Exception, api_key: str = "") -> LLMError:
+    """将 httpx/openai 兼容上游异常映射为带中文排障指引的 LLMError。"""
     if isinstance(e, httpx.TimeoutException):
-        return LLMError(504, f"上游超时：{type(e).__name__}")
+        return LLMError(504, f"上游超时：{type(e).__name__}（大模型响应超时，请检查网络或稍后重试）")
     if isinstance(e, httpx.HTTPStatusError):
         status = e.response.status_code
-        if _is_retryable_status(status):
-            return LLMError(502, f"上游返回 {status}")
-        return LLMError(status, f"上游返回 {status}")
+        detail = _format_upstream_http_error(status, e.response, api_key=api_key)
+        if _is_retryable_http_error(e.response, api_key=api_key):
+            return LLMError(502, detail)
+        return LLMError(status, detail)
     # 其余 RequestError（ConnectError 等）
-    return LLMError(502, f"无法连接上游：{type(e).__name__}")
+    return LLMError(502, f"无法连接上游：{type(e).__name__}（请检查网络连通性及设置页 Base URL 是否正确）")
 
 
 def _retry(fn):
-    """1+3 指数退避重试包装；仅对可重试错误（5xx/429/超时/连接错误）重试。"""
+    """1+3 指数退避重试包装；仅对可重试错误（5xx/瞬时 429/超时/连接错误）重试。"""
 
     def wrapper(*args, **kwargs):
+        api_key = getattr(args[0], "api_key", "") if args else ""
         last_error: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
                 return fn(*args, **kwargs)
             except httpx.HTTPStatusError as e:
                 last_error = e
-                if not _is_retryable_status(e.response.status_code):
-                    raise _map_error(e)  # 4xx 非 429：不重试
+                if not _is_retryable_http_error(e.response, api_key=api_key):
+                    raise _map_error(e, api_key=api_key)  # 4xx 及永久性配额耗尽：不重试
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(RETRY_DELAYS[attempt])
             except (httpx.TimeoutException, httpx.RequestError) as e:
                 last_error = e
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(RETRY_DELAYS[attempt])
-        raise _map_error(last_error)  # type: ignore[arg-type]
+        raise _map_error(last_error, api_key=api_key)  # type: ignore[arg-type]
 
     return wrapper
 
@@ -288,6 +426,21 @@ class LLMClient:
                     f"upstream {resp.status_code}", request=resp.request, response=resp
                 )
             return resp.json()
+
+    def ping(self) -> dict:
+        """发起极低开销的真实推理连通与账户额度探针（提前暴露 402 余额不足 / 401 密钥无效 / 404 模型不存在）。"""
+        t0 = time.perf_counter()
+        probe_max_tokens = 32 if _is_openai_strict_model(self.model, self.base_url) else 8
+        reply = self.chat("请仅回复：就绪", temperature=0.0, max_tokens=probe_max_tokens)
+        latency_ms = max(1, int(round((time.perf_counter() - t0) * 1000)))
+        return {
+            "ok": True,
+            "model": self.model,
+            "provider": self.provider,
+            "base_url": self.base_url,
+            "latency_ms": latency_ms,
+            "reply_preview": (reply or "").strip()[:32],
+        }
 
     def chat(
         self, prompt: str, system_prompt: str = "", temperature: float = 0.2,
@@ -421,16 +574,16 @@ class LLMClient:
                         return  # 流正常结束
             except httpx.HTTPStatusError as e:
                 if yielded:
-                    raise _map_error(e)  # 已输出，不重试
+                    raise _map_error(e, api_key=self.api_key)  # 已输出，不重试
                 last_error = e
-                if not _is_retryable_status(e.response.status_code):
-                    raise _map_error(e)
+                if not _is_retryable_http_error(e.response, api_key=self.api_key):
+                    raise _map_error(e, api_key=self.api_key)
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(RETRY_DELAYS[attempt])
             except (httpx.TimeoutException, httpx.RequestError) as e:
                 if yielded:
-                    raise _map_error(e)
+                    raise _map_error(e, api_key=self.api_key)
                 last_error = e
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(RETRY_DELAYS[attempt])
-        raise _map_error(last_error)  # type: ignore[arg-type]
+        raise _map_error(last_error, api_key=self.api_key)  # type: ignore[arg-type]

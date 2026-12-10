@@ -14,6 +14,62 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+_MIN_MSVC_RUNTIME_VERSION = (14, 40)
+_VC_RUNTIME_DLL_NAMES = (
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_atomic_wait.dll",
+)
+
+
+def _get_windows_dll_version(dll_path: Path) -> tuple[int, int, int, int] | None:
+    """读取 Windows PE 文件的四段版本号 (major, minor, build, rev)。"""
+    if platform.system().lower() != "windows" or not dll_path.is_file():
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    ver = ctypes.WinDLL("version", use_last_error=True)
+    path_str = str(dll_path)
+    dummy = wintypes.DWORD(0)
+    size = ver.GetFileVersionInfoSizeW(path_str, ctypes.byref(dummy))
+    if not size:
+        return None
+    buf = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(path_str, 0, size, buf):
+        return None
+
+    class VS_FIXEDFILEINFO(ctypes.Structure):
+        _fields_ = [
+            ("dwSignature", wintypes.DWORD),
+            ("dwStrucVersion", wintypes.DWORD),
+            ("dwFileVersionMS", wintypes.DWORD),
+            ("dwFileVersionLS", wintypes.DWORD),
+            ("dwProductVersionMS", wintypes.DWORD),
+            ("dwProductVersionLS", wintypes.DWORD),
+            ("dwFileFlagsMask", wintypes.DWORD),
+            ("dwFileFlags", wintypes.DWORD),
+            ("dwFileOS", wintypes.DWORD),
+            ("dwFileType", wintypes.DWORD),
+            ("dwFileSubtype", wintypes.DWORD),
+            ("dwFileDateMS", wintypes.DWORD),
+            ("dwFileDateLS", wintypes.DWORD),
+        ]
+
+    ptr = ctypes.c_void_p()
+    length = wintypes.UINT(0)
+    if not ver.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)):
+        return None
+    info = ctypes.cast(ptr, ctypes.POINTER(VS_FIXEDFILEINFO)).contents
+    return (
+        (info.dwFileVersionMS >> 16) & 0xFFFF,
+        info.dwFileVersionMS & 0xFFFF,
+        (info.dwFileVersionLS >> 16) & 0xFFFF,
+        info.dwFileVersionLS & 0xFFFF,
+    )
+
 
 def get_target_triple() -> str:
     system = platform.system().lower()
@@ -153,25 +209,54 @@ def build():
     templates_dir = REPO_ROOT / "generic_knowledge" / "templates"
     if templates_dir.exists():
         cmd.extend(["--add-data", f"{templates_dir}{sep}generic_knowledge/templates"])
+
+    # Windows 构建期强制校验并显式绑定新版 VC++ 运行库（>= 14.40，满足 MSVC 14.40+ onnxruntime std::mutex ABI），
+    # 同时双写至打包根目录与 onnxruntime/capi 同级目录（命中 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 最高优先级）。
+    build_env = os.environ.copy()
+    if system == "windows":
+        sys_root = Path(build_env.get("SystemRoot", r"C:\Windows"))
+        sys32 = sys_root / "System32"
+        msvcp_path = sys32 / "msvcp140.dll"
+        ver_tuple = _get_windows_dll_version(msvcp_path)
+        if ver_tuple is None:
+            print(f"[!] 未能在 {msvcp_path} 读取到有效的微软 VC++ 运行库，请先安装最新 VC_redist.x64.exe！")
+            sys.exit(1)
+        if ver_tuple[:2] < _MIN_MSVC_RUNTIME_VERSION:
+            ver_str = ".".join(map(str, ver_tuple))
+            min_str = ".".join(map(str, _MIN_MSVC_RUNTIME_VERSION))
+            print(
+                f"[!] 构建机 {msvcp_path} 版本过旧 ({ver_str} < {min_str})，"
+                "打包后在目标机加载 onnxruntime 会触发 WinError 1114！请先升级构建机 VC_redist.x64.exe。"
+            )
+            sys.exit(1)
+        print(f"[+] 校验构建机 VC++ 运行库版本通过: {msvcp_path} ({'.'.join(map(str, ver_tuple))})")
+
+        for dll_name in _VC_RUNTIME_DLL_NAMES:
+            dll_src = sys32 / dll_name
+            if dll_src.is_file():
+                cmd.extend(["--add-binary", f"{dll_src}{sep}."])
+                cmd.extend(["--add-binary", f"{dll_src}{sep}onnxruntime/capi"])
+
+        poison_keywords = (
+            "hwaudiodriver",
+            "windows performance toolkit",
+            "texlive",
+            "mingw",
+            "strawberry",
+            "cygwin",
+        )
+        filtered_paths = [
+            p for p in build_env.get("PATH", "").split(os.pathsep)
+            if p and not any(k in p.lower() for k in poison_keywords)
+        ]
+        build_env["PATH"] = os.pathsep.join([str(sys32), *filtered_paths])
+
     # 入口脚本
     entry_point = REPO_ROOT / "engine" / "entrypoint.py"
     cmd.append(str(entry_point))
 
     print(f"[*] 开始构建独立引擎二进制：{binary_name}{ext}")
     print(f"[*] 执行命令：{' '.join(cmd)}")
-
-    # 净化 Windows 构建期 PATH：确保 C:\Windows\System32 排在最前，并剔除声卡驱动 / TexLive / WPT 等目录，
-    # 防止 PyInstaller 误收集第三方目录中过旧的 msvcp140.dll 或 api-ms-win-* 垫片导致 onnxruntime 初始化崩溃(WinError 1114)。
-    build_env = os.environ.copy()
-    if system == "windows":
-        sys_root = build_env.get("SystemRoot", r"C:\Windows")
-        sys32 = os.path.join(sys_root, "System32")
-        poison_keywords = ("hwaudiodriver", "windows performance toolkit", "texlive")
-        filtered_paths = [
-            p for p in build_env.get("PATH", "").split(os.pathsep)
-            if p and not any(k in p.lower() for k in poison_keywords)
-        ]
-        build_env["PATH"] = os.pathsep.join([sys32, *filtered_paths])
 
     result = subprocess.run(cmd, cwd=str(REPO_ROOT), env=build_env)
     if result.returncode != 0:

@@ -77,6 +77,27 @@ class MaterialOut(BaseModel):
         )
 
 
+def _format_ingest_error(exc: Exception) -> str:
+    """将底层原生动态库初始化崩溃转译为可操作的中文排障指引；常规错误保持原格式。"""
+    raw = str(exc)
+    low = raw.lower()
+    dll_init_markers = (
+        "onnxruntime_pybind11_state",
+        "dll load failed",
+        "winerror 1114",
+        "动态链接库(dll)初始化例程失败",
+        "initialization routine failed",
+    )
+    if any(m in low for m in dll_init_markers):
+        return (
+            "摄取失败: 本地向量运行库初始化失败（系统缺少或加载了过旧的微软 VC++ 运行库，"
+            "或终端安全软件拦截了临时扩展）。请下载安装微软官方最新 64 位 VC++ 2015-2022 运行库"
+            "（https://aka.ms/vs/17/release/vc_redist.x64.exe）并重启电脑后重试。"
+            f"（底层详情: {raw}）"
+        )
+    return f"摄取失败: {raw}"
+
+
 def _process_file(
     session: Session,
     proj: models.Project,
@@ -118,12 +139,13 @@ def _process_file(
                 error="切片后无内容",
             )
 
-        # 向量化
+        # 向量化（注意在 encode 之后读取 embed_mode，以准确反映首次懒加载时是否发生无损降级）
         embeddings = embedder.encode([c["text"] for c in chunks])
+        embed_mode = getattr(embedder, "embed_mode", None)
 
         # 幂等：先删旧同源向量再 upsert，保证不累积
         store.delete_by_source(filename)
-        store.upsert(chunks, embeddings)
+        store.upsert(chunks, embeddings, embed_mode=embed_mode)
 
         # 拷贝文件到 files 目录（若需要且路径不同）
         if copy_dest_dir:
@@ -174,7 +196,7 @@ def _process_file(
             chunk_count=0,
             size_bytes=size_bytes,
             status="error",
-            error=f"摄取失败: {str(e)}",
+            error=_format_ingest_error(e),
         )
 
 

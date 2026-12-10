@@ -95,6 +95,10 @@ class LLMConfig(BaseModel):
     model: str = Field(..., min_length=1)
 
 
+class LLMTestRequest(BaseModel):
+    llm_config: LLMConfig
+
+
 class OutlineRequest(BaseModel):
     project: str = ""
     report_type: str
@@ -783,6 +787,16 @@ def get_hint_endpoint(project: str, ch_seq: int):
     from .hints import load_hint, get_predecessor_hints
     hint = load_hint(project, ch_seq)
     return {"ch_seq": ch_seq, "hint": hint}
+
+
+@router.post("/writing/test-llm")
+def test_llm_endpoint(req: LLMTestRequest):
+    """发起极轻量级真实对话与额度连通性探针（提前暴露 402 账户余额不足、401 密钥无效或 404 模型不存在）。"""
+    llm = _make_llm(req.llm_config)
+    try:
+        return llm.ping()
+    except LLMError as e:
+        raise _map_llm_error(e)
 
 
 class OpenUrlRequest(BaseModel):

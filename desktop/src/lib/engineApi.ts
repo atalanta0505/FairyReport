@@ -1093,3 +1093,27 @@ export async function openWebUrl(
   );
 }
 
+export interface LLMTestResult {
+  ok: boolean;
+  model: string;
+  provider: string;
+  base_url?: string;
+  latency_ms: number;
+  reply_preview?: string;
+}
+
+/** 发起极轻量级真实对话与账户可用额度连通探针（提前暴露 402 余额不足 / 401 密钥无效 / 404 模型不存在） */
+export async function testLlmConnection(
+  baseUrl: string,
+  llmConfig: LLMConfig,
+): Promise<LLMTestResult> {
+  return request<LLMTestResult>(
+    baseUrl,
+    "/writing/test-llm",
+    {
+      method: "POST",
+      body: JSON.stringify({ llm_config: llmConfig }),
+    },
+  );
+}
+

@@ -1050,63 +1050,77 @@ class ChapterWriter:
     def _build_cross_chapter_lock(self, outline_md: str,
                                   predecessor_chapters: dict) -> str:
         """跨章方案锁定约束块。"""
-        if not predecessor_chapters:
+        if not predecessor_chapters or not outline_md or not outline_md.strip():
+            return ""
+
+        completed_seqs: set[int] = set()
+        for k, v in predecessor_chapters.items():
+            if v and str(v).strip():
+                try:
+                    completed_seqs.add(int(k))
+                except (TypeError, ValueError):
+                    continue
+        if not completed_seqs:
             return ""
 
         lines = outline_md.split('\n')
-        comparison_points = {}
-        seen_subtitles = set()
-        current_ch = 0
-        current_section = ""
+        chapter_indices = find_chapter_heading_indices(lines)
+        if not chapter_indices:
+            return ""
+        chapter_titles = _extract_chapter_titles(outline_md)
 
-        for i, line in enumerate(lines):
-            s = line.strip()
-            if re.match(r'^#\s+[^#\n]+$', s):
-                if s.startswith("# 标题（") or s == "# 标题" or "（体现核心研判" in s:
+        comparison_points: dict[int, list[dict[str, str]]] = {}
+        seen_subtitles: set[str] = set()
+        paren_re = re.compile(r'[（(](.+?)[）)]')
+
+        for ch_seq, start_idx in enumerate(chapter_indices, start=1):
+            if ch_seq not in completed_seqs:
+                continue
+            end_idx = chapter_indices[ch_seq] if ch_seq < len(chapter_indices) else len(lines)
+            current_section = ""
+
+            for i in range(start_idx + 1, end_idx):
+                stripped = lines[i].strip()
+                if not stripped:
                     continue
-                current_ch += 1
-                continue
 
-            if current_ch not in predecessor_chapters and str(current_ch) not in predecessor_chapters:
-                continue
+                if stripped.startswith('## '):
+                    current_section = re.sub(r'^#+\s*', '', stripped).strip()
+                elif stripped.startswith('### '):
+                    current_section = re.sub(r'^#+\s*', '', stripped).strip()
 
-            if line.startswith('## '):
-                current_section = line.strip('# ').strip()
-            elif line.startswith('### '):
-                current_section = line.strip('# ').strip()
-
-            if line.startswith('###') and ('比选' in line or '比较' in line) and '（' in line:
-                m = re.search(r'（(.+?)）', line)
-                instruction = m.group(1) if m else ""
-                sub_title = re.sub(r'^#+\s*', '', line).strip()
-                if sub_title not in seen_subtitles:
-                    seen_subtitles.add(sub_title)
-                    comparison_points.setdefault(current_ch, []).append({
-                        'section': current_section,
-                        'sub_title': sub_title,
-                        'instruction': instruction,
-                    })
-                continue
-
-            if line.startswith('###') and '比选' in line and '（' not in line:
-                for j in range(i + 1, min(i + 4, len(lines))):
-                    next_line = lines[j].strip()
-                    if not next_line:
-                        continue
-                    if '（' in next_line:
-                        m = re.search(r'（(.+?)）', next_line)
-                        instruction = m.group(1) if m else ""
-                        sub_title = re.sub(r'^#+\s*', '', line).strip()
+                if stripped.startswith('###') and ('比选' in stripped or '比较' in stripped):
+                    inline_m = paren_re.search(stripped)
+                    if inline_m:
+                        instruction = inline_m.group(1).strip().rstrip("。；，,;. ")
+                        sub_title = re.sub(r'^#+\s*', '', stripped).strip()
                         if sub_title not in seen_subtitles:
                             seen_subtitles.add(sub_title)
-                            comparison_points.setdefault(current_ch, []).append({
-                                'section': current_section,
+                            comparison_points.setdefault(ch_seq, []).append({
+                                'section': current_section or sub_title,
                                 'sub_title': sub_title,
-                                'instruction': instruction,
+                                'instruction': instruction or "多方案比选论证",
                             })
-                        break
-                    if next_line.startswith('#'):
-                        break
+                        continue
+
+                    for j in range(i + 1, min(i + 4, end_idx)):
+                        next_line = lines[j].strip()
+                        if not next_line:
+                            continue
+                        if next_line.startswith('#'):
+                            break
+                        next_m = paren_re.search(next_line)
+                        if next_m:
+                            instruction = next_m.group(1).strip().rstrip("。；，,;. ")
+                            sub_title = re.sub(r'^#+\s*', '', stripped).strip()
+                            if sub_title not in seen_subtitles:
+                                seen_subtitles.add(sub_title)
+                                comparison_points.setdefault(ch_seq, []).append({
+                                    'section': current_section or sub_title,
+                                    'sub_title': sub_title,
+                                    'instruction': instruction or "多方案比选论证",
+                                })
+                            break
 
         if not comparison_points:
             return ""
@@ -1118,12 +1132,10 @@ class ChapterWriter:
         )
 
         for ch_num in sorted(comparison_points.keys()):
-            ch_title = f"第{ch_num}章"
-            for line in lines:
-                m = ch_pattern.match(line)
-                if m and _extract_ch_seq(line) == ch_num:
-                    ch_title = line.strip('# ').strip()
-                    break
+            ch_title = chapter_titles.get(ch_num, "")
+            if not ch_title and 1 <= ch_num <= len(chapter_indices):
+                ch_title = re.sub(r'^#+\s*', '', lines[chapter_indices[ch_num - 1]].strip()).strip()
+            ch_title = ch_title or f"第{ch_num}章"
 
             for pt in comparison_points[ch_num]:
                 section_tag = f"{ch_title} → {pt['section']}" if pt['section'] else ch_title

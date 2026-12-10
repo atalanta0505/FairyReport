@@ -723,3 +723,194 @@ def test_normalize_chapter_markdown_preserves_building_numbers_and_spaced_titles
         normalize_chapter_markdown(spaced_glued_h3)
         == "### 1.1.1 建设地点\n\n本项目位于芜湖高新区南区，交通便利。"
     )
+
+
+def test_llm_402_insufficient_balance_translates_to_actionable_chinese_message(fast_retries):
+    """上游返回 HTTP 402（如 DeepSeek 余额不足）时，非流式与流式均返回直观中文充值排障指引且不盲目重试。"""
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(
+            402,
+            json={"error": {"message": "Insufficient Balance", "type": "invalid_request_error"}},
+        )
+
+    llm_mod.set_transport(httpx.MockTransport(handler))
+    try:
+        c = _make_client()
+        with pytest.raises(LLMError) as ei_chat:
+            c.chat("测试")
+        assert ei_chat.value.status_code == 402
+        assert "大模型账户余额不足（上游返回 402）" in ei_chat.value.detail
+        assert "Insufficient Balance" in ei_chat.value.detail
+        assert len(calls) == 1
+
+        calls.clear()
+        with pytest.raises(LLMError) as ei_stream:
+            list(c.chat_stream_iter([{"role": "user", "content": "测试"}]))
+        assert ei_stream.value.status_code == 402
+        assert "大模型账户余额不足（上游返回 402）" in ei_stream.value.detail
+        assert len(calls) == 1
+    finally:
+        llm_mod.set_transport(None)
+
+
+def test_llm_401_masks_echoed_api_key_and_429_quota_vs_rate_limit(fast_retries):
+    """401 回显明文密钥必须脱敏；429 insufficient_quota 快速失败不空等，普通 429 保持 1+3 重试。"""
+    secret_key = "sk-secret-abc123456789"
+    llm_mod.set_transport(
+        httpx.MockTransport(
+            lambda req: httpx.Response(
+                401,
+                json={"error": {"message": f"Incorrect API key provided: {secret_key}"}},
+            )
+        )
+    )
+    try:
+        c = LLMClient({"api_key": secret_key, "base_url": "http://llm.stub/v1", "model": "m"})
+        with pytest.raises(LLMError) as ei_401:
+            c.chat("hi")
+        assert ei_401.value.status_code == 401
+        assert "API Key 无效或已失效（上游返回 401）" in ei_401.value.detail
+        assert secret_key not in ei_401.value.detail
+        assert "sk***6789" in ei_401.value.detail
+
+        # 永久性配额耗尽 429：1 次即返回余额不足提示，不空等重试
+        quota_calls = []
+
+        def quota_handler(req: httpx.Request) -> httpx.Response:
+            quota_calls.append(req)
+            return httpx.Response(
+                429,
+                json={
+                    "error": {
+                        "message": "You exceeded your current quota, please check your billing details.",
+                        "code": "insufficient_quota",
+                    }
+                },
+            )
+
+        llm_mod.set_transport(httpx.MockTransport(quota_handler))
+        with pytest.raises(LLMError) as ei_quota:
+            c.chat("hi")
+        assert len(quota_calls) == 1
+        assert "大模型账户余额不足（上游返回 429）" in ei_quota.value.detail
+
+        # 瞬时速率限制 429：保持 1+3=4 次重试并映射 502
+        rate_calls = []
+
+        def rate_handler(req: httpx.Request) -> httpx.Response:
+            rate_calls.append(req)
+            return httpx.Response(
+                429,
+                json={"error": {"message": "Rate limit reached for requests", "code": "rate_limit_exceeded"}},
+            )
+
+        llm_mod.set_transport(httpx.MockTransport(rate_handler))
+        with pytest.raises(LLMError) as ei_rate:
+            c.chat("hi")
+        assert len(rate_calls) == 4
+        assert ei_rate.value.status_code == 502
+        assert "触发限流（上游返回 429）" in ei_rate.value.detail
+    finally:
+        llm_mod.set_transport(None)
+
+
+def test_all_15_templates_full_book_sequential_write_args_and_cross_chapter_lock():
+    """回归 ISSUE-003：遍历全部 15 类内置报告模板，按推荐写作顺序逐章累加前序章，验证全书构建零异常且可研第 4 章准确生成跨章方案锁定。"""
+    from engine.app.writing import templates_loader as tmpl
+    from engine.app.writing.outline import _extract_chapter_titles
+    from engine.app.writing.prompts import REPORT_TYPES
+    from engine.app.writing.writer import ChapterWriter
+
+    checked_chapters = 0
+    fe_ch4_prompt = ""
+
+    for rtype in REPORT_TYPES:
+        data = tmpl.load_template(rtype)
+        assert data is not None, f"内置模板缺失: {rtype}"
+        outline_md = data.get("outline_md") or ""
+        assert outline_md.strip(), f"内置模板大纲为空: {rtype}"
+
+        titles = _extract_chapter_titles(outline_md)
+        assert len(titles) > 0, f"未能提取任何章标题: {rtype}"
+        order = tmpl.get_writing_order(rtype, total_chapters=len(titles))
+        writer = ChapterWriter(llm=None, report_type=rtype)
+
+        predecessors: dict[str, str] = {"99": "   "}  # 附带空白前序项，验证不会被误锁定
+        for seq in order:
+            ch_title = titles[seq]
+            budget = tmpl.get_chapter_word_budget(rtype, seq)
+            is_sum = tmpl.is_summary_chapter(rtype, seq)
+            prompt, system = writer._build_chapter_write_args(
+                chapter_title=ch_title,
+                outline_md=outline_md,
+                predecessor_chapters=predecessors,
+                rag_context="【源:项目底稿.docx】: 总投资 12000 万元。",
+                topic="某县粮食储备仓储建设项目（模拟示例）",
+                report_name="某县粮食储备仓储建设项目可行性研究报告",
+                chapter_budget=budget,
+                is_summary=is_sum,
+                chapter_seq=seq,
+            )
+            assert ch_title in prompt
+            assert system
+            checked_chapters += 1
+
+            if rtype == "可行性研究报告" and seq == 4:
+                fe_ch4_prompt = prompt
+
+            predecessors[str(seq)] = f"# {ch_title}\n\n已完成第 {seq} 章核心论证正文。"
+
+    assert checked_chapters >= 100
+    assert "🔒 跨章方案锁定（全局约束）" in fe_ch4_prompt
+    assert "第三章 项目需求分析与产出方案 → 3.2.1 建设规模方案比选" in fe_ch4_prompt
+    assert "。，" not in fe_ch4_prompt
+
+
+def test_no_undefined_global_symbols_in_engine_or_scripts():
+    """编译期 symtable 全仓静态守卫：确保 engine/ 与 scripts/ 所有分支不存在任何未定义全局符号（根绝 NameError）。"""
+    import builtins
+    import pathlib
+    import symtable
+
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
+    allowed_builtins = set(dir(builtins)) | {
+        "__file__",
+        "__name__",
+        "__doc__",
+        "__package__",
+        "__spec__",
+        "__annotations__",
+        "__conditional_annotations__",  # Python 3.14 PEP 649 编译器内部注解符号
+    }
+    undefined_hits: list[str] = []
+
+    def _walk_table(tbl: symtable.SymbolTable, rel_file: str, parent_defs: set[str]) -> None:
+        local_defs = set(parent_defs)
+        for sym in tbl.get_symbols():
+            if sym.is_imported() or sym.is_assigned() or sym.is_parameter() or sym.is_namespace():
+                local_defs.add(sym.get_name())
+        for sym in tbl.get_symbols():
+            name = sym.get_name()
+            if (
+                sym.is_global()
+                and not (sym.is_imported() or sym.is_assigned())
+                and name not in local_defs
+                and name not in allowed_builtins
+            ):
+                undefined_hits.append(
+                    f"{rel_file}:{tbl.get_lineno()} (scope={tbl.get_name()}) -> undefined symbol '{name}'"
+                )
+        child_inherit = local_defs if tbl.get_type() != "class" else parent_defs
+        for child in tbl.get_children():
+            _walk_table(child, rel_file, child_inherit)
+
+    for folder in ("engine", "scripts"):
+        for py_file in sorted((repo_root / folder).rglob("*.py")):
+            source = py_file.read_text(encoding="utf-8")
+            top_tbl = symtable.symtable(source, str(py_file), "exec")
+            _walk_table(top_tbl, str(py_file.relative_to(repo_root)), set())
+
+    assert undefined_hits == [], "发现未定义全局符号:\n" + "\n".join(undefined_hits)

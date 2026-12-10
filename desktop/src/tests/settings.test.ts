@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setActivePinia, createPinia } from "pinia";
-import { useSettingsStore } from "../stores/settings";
+import { formatLlmHttpError, useSettingsStore } from "../stores/settings";
 
 const { mockFetch, pluginState } = vi.hoisted(() => ({
   mockFetch: vi.fn(),
@@ -122,5 +122,55 @@ describe("Settings Store - DeepSeek API 配置与动态拉取", () => {
       pluginState.plainBrowserMode = false;
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("testLlmConnection 优先通过本地引擎 /writing/test-llm 执行真实计费与额度探针", async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        ok: true,
+        model: "deepseek-flash",
+        provider: "openai",
+        latency_ms: 128,
+        reply_preview: "就绪",
+      })
+    );
+
+    const store = useSettingsStore();
+    store.llmKey = "sk-test-valid-key";
+    store.llmBaseUrl = "https://api.deepseek.com";
+    store.llmModel = "deepseek-flash";
+
+    const res = await store.testLlmConnection("http://127.0.0.1:8001");
+    expect(res).toEqual({ model: "deepseek-flash", latencyMs: 128 });
+    expect(mockFetch.mock.calls[0][0]).toBe("http://127.0.0.1:8001/writing/test-llm");
+  });
+
+  it("testLlmConnection 无引擎地址时回退直连探测，且遇到 402 准确给出账户余额不足指引", async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse(
+        { error: { message: "Insufficient Balance", type: "invalid_request_error" } },
+        402
+      )
+    );
+
+    const store = useSettingsStore();
+    store.llmKey = "sk-zero-balance-123456";
+    store.llmBaseUrl = "https://api.deepseek.com";
+    store.llmModel = "deepseek-flash";
+
+    await expect(store.testLlmConnection()).rejects.toThrow("大模型账户余额不足（上游返回 402）");
+  });
+
+  it("formatLlmHttpError 严格脱敏上游回显的明文 API Key", () => {
+    const rawKey = "sk-live-secret987654";
+    const msg = formatLlmHttpError(
+      401,
+      `Incorrect API key provided: ${rawKey}`,
+      "invalid_api_key",
+      rawKey
+    );
+    expect(msg).toContain("API Key 无效或已失效（上游返回 401）");
+    expect(msg).not.toContain(rawKey);
+    expect(msg).toContain("sk***7654");
   });
 });

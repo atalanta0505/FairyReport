@@ -8,13 +8,13 @@
     "source": "github"
   },
   "version_detail": {
-    "version": "1.6.5"
+    "version": "1.6.6"
   },
   "packages": [
     {
       "registry_name": "pypi",
       "name": "fairyreport-mcp",
-      "version": "1.6.5",
+      "version": "1.6.6",
       "runtime_hint": "uvx",
       "environment_variables": [
         {

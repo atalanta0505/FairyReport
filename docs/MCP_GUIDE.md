@@ -1,6 +1,6 @@
 # FairyReport MCP Server 纯国产客户端接入指南
 
-**FairyReport MCP Server**（北京新纪元建投数智科技有限公司研发团队面向工程咨询行业公益开源，官网：`https://101.42.9.223/`）将桌面工作台的四大核心专业能力封装为标准 **Model Context Protocol (MCP)** 工具，支持无缝挂载至国内直连的主流桌面 AI 客户端（**Cherry Studio、腾讯 WorkBuddy、豆包电脑版、阿里千问桌面端 / Qoder、Trae 国内版** 等），**全程无需外网、无需额外大模型 API Key**。
+**FairyReport MCP Server**（北京新纪元建投数智科技有限公司研发团队面向工程咨询行业公益开源，官网：`https://fairywords.com/`）将桌面工作台的四大核心专业能力封装为标准 **Model Context Protocol (MCP)** 工具，支持无缝挂载至国内直连的主流桌面 AI 客户端（**Cherry Studio、腾讯 WorkBuddy、豆包电脑版、阿里千问桌面端 / Qoder、Trae 国内版** 等），**全程无需外网、无需额外大模型 API Key**。
 
 > [!TIP]
 > **零额外 API Key 设计（Host-LLM Mode）**
@@ -12,11 +12,11 @@
 
 ### 方式 A：零 Python 环境直接使用 Windows 绿色便携包（推荐普通办公与咨询用户）
 
-从 [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.5) 或国内网盘下载并解压 `FairyReport-Local-v1.6.5-Windows-x64.zip` 至任意本地目录（例如 `D:/Tools/FairyReport`），无需安装 Python 或任何依赖。包内 `fairyreport-engine.exe` 已内置完整 MCP Server、离线中文向量模型与 15 类标准模板。
+从 [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) 或国内网盘下载并解压 `FairyReport-Local-v1.6.6-Windows-x64.zip` 至任意本地目录（例如 `D:/Tools/FairyReport`），无需安装 Python 或任何依赖。包内 `fairyreport-engine.exe` 已内置完整 MCP Server、离线中文向量模型与 15 类标准模板。
 
 > **便携数据互通**：便携包自带 `.portable` 标记，通过 MCP 写入的项目资料与导出的 `.docx` 自动保存在 `<解压目录>/data/`，与 `FairyReport.exe` 桌面工作台数据共享（亦可通过 `ENGINE_DATA_DIR` 环境变量自定义目录）。
 
-### 方式 B：轻量化 Python 源码安装（免下 407 MB，国内清华源秒装）
+### 方式 B：轻量化 Python 源码安装（免下 405 MB，国内清华源秒装）
 
 如果你只需要 **15 类报告大纲 + 跨章数值自洽核验 + 出版级三线表 Word 编译 + 权威联网检索**，核心 MCP 依赖已与重型本地向量模型解耦，克隆源码后使用清华 PyPI 源几秒即可安装完毕：
 
