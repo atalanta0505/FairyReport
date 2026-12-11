@@ -543,23 +543,7 @@ export function layoutMermaidDiagram(diagram: ParsedMermaidDiagram): {
     return { viewWidth: 300, viewHeight: 150 };
   }
 
-  // 1. 构建邻接表与入度表
-  const adj = new Map<string, string[]>();
-  const inDegree = new Map<string, number>();
-
-  for (const id of nodes.keys()) {
-    adj.set(id, []);
-    inDegree.set(id, 0);
-  }
-
-  for (const e of edges) {
-    if (adj.has(e.from) && inDegree.has(e.to)) {
-      adj.get(e.from)!.push(e.to);
-      inDegree.set(e.to, (inDegree.get(e.to) || 0) + 1);
-    }
-  }
-
-  // 2. DAG 分层排序（拓扑最长路径分配）
+  // 1. DAG 分层排序（拓扑最长路径分配）
   const ranks = new Map<string, number>();
   for (const id of nodes.keys()) {
     ranks.set(id, 0);

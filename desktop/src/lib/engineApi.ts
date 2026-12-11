@@ -2,7 +2,7 @@
  * 本地引擎 API 客户端 — 与本地 Python 引擎进程的 HTTP 通信。
  *
  * 采用 @tauri-apps/plugin-http fetch（Tauri 原生通道，绕开 CORS 与安全限制）。
- * 覆盖项目管理、资料摄取与删除、通用知识包状态与同步等接口。
+ * 覆盖项目管理、资料摄取与删除、行业标准离线知识包管理、模板大纲、流式写作、审阅修订、自洽核验、导出与模型连通探测等接口。
  */
 import { fetch as pluginFetch } from "@tauri-apps/plugin-http";
 
@@ -247,7 +247,7 @@ export async function installGenericKnowledge(
   });
 }
 
-/** 获取 14 类标准报告模板列表与字数预算 */
+/** 获取 15 类标准报告模板列表 */
 export async function getTemplates(baseUrl: string): Promise<TemplateItem[]> {
   return request<TemplateItem[]>(baseUrl, "/writing/templates", {
     method: "GET",
@@ -277,15 +277,6 @@ export async function openProjectDir(
       method: "POST",
     },
   );
-}
-
-export interface OutlineData {
-  report_type: string;
-  outline_md: string;
-  chapters: ChapterInfo[];
-  writing_order?: number[];
-  writing_order_reason?: string;
-  updated_at?: string;
 }
 
 export interface ChaptersData {
@@ -1060,11 +1051,6 @@ export function getExportDownloadUrl(baseUrl: string, filenameOrPath: string): s
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const cleanFname = filenameOrPath.replace(/^.*[\\\/]/, "");
   return `${cleanBase}/export/download/${encodeURIComponent(cleanFname)}`;
-}
-
-export interface OpenExportFolderRequest {
-  path?: string;
-  project?: string;
 }
 
 /** 在系统资源管理器中打开导出文件夹（或高亮选中导出的成果文件） */

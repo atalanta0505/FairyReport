@@ -783,7 +783,7 @@ describe("Markdown 解析与排版工具", () => {
       expect(html).toContain('data-ref-title="水工混凝土结构设计规范SL191-2008"');
       expect(html).toContain('【标:水工混凝土结构设计规范SL191-2008】');
 
-      // 百度联网
+      // 权威联网
       expect(html).toContain('class="inline-ref-tag type-web"');
       expect(html).toContain('data-ref-type="web"');
       expect(html).toContain('data-ref-title="国家发展改革委投资项目大纲"');

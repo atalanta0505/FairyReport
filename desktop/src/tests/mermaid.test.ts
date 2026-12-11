@@ -289,7 +289,6 @@ describe("Mermaid 矢量渲染引擎与双向联动 (mermaid.ts)", () => {
       // 故意触发解析边界或特殊字符
       const html = renderMermaidToHtml("unknown_invalid_syntax_12345");
       expect(html).toContain("mermaid-container");
-      expect(html).not.toThrow;
     });
   });
 

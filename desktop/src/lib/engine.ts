@@ -2,8 +2,8 @@
  * 引擎生命周期 — 选空闲端口 → 子进程启动 uvicorn → 轮询 /health → 退出时 kill。
  *
  * 默认实现走 Tauri（pickFreePort/engineCwd 用 @tauri-apps/api/core invoke；
- * spawn 用 @tauri-apps/plugin-shell Command，scope "python-uvicorn" → python；
- * 健康检查用 @tauri-apps/plugin-http fetch（原生通道，绕开 CORS/混合内容））。
+ * defaultSpawn 优先调用 Rust start_local_engine，开发模式回退 @tauri-apps/plugin-shell "python-uvicorn"；
+ * pollHealth 在本地桌面端优先走 Rust TCP 探针 check_engine_health，回退 @tauri-apps/plugin-http / window.fetch）。
  * 所有依赖可注入，测试打桩 spawn/fetch/端口，不联网、不依赖 Tauri 运行时。
  */
 
@@ -128,7 +128,7 @@ export async function pollHealth(
   throw new Error(`引擎健康检查超时：${baseUrl}/health`);
 }
 
-/** 启动引擎：选端口 → 取 cwd → spawn uvicorn → 轮询健康 → 返回 handle。 */
+/** 启动引擎：选端口 → 取 cwd → 优先启动本地引擎进程（回退 uvicorn）→ 轮询健康 → 返回 handle。 */
 export async function startEngine(deps?: Partial<EngineDeps>): Promise<EngineHandle> {
   const pickPort = deps?.pickFreePort ?? pickFreePort;
   const cwdProvider = deps?.cwdProvider ?? engineCwd;

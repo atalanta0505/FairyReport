@@ -206,14 +206,6 @@ h2 {
   font-size: 15px;
   color: #333;
 }
-.guide-link {
-  color: #2b6cff;
-  text-decoration: none;
-  font-weight: 500;
-}
-.guide-link:hover {
-  text-decoration: underline;
-}
 .field {
   margin-bottom: 14px;
 }
@@ -278,11 +270,5 @@ h2 {
   font-size: 12px;
   color: #64748b;
   line-height: 1.4;
-}
-.field-desc code {
-  background: #f1f5f9;
-  padding: 2px 4px;
-  border-radius: 4px;
-  color: #0f172a;
 }
 </style>

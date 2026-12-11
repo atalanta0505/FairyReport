@@ -204,7 +204,7 @@ function nextStep() {
           请选择本次编制的标准报告类型。系统将根据行业规程规范与模板标准自动构建报告结构体系：
         </p>
 
-        <!-- 14 种标准报告模板网格 -->
+        <!-- 15 种标准报告模板网格 -->
         <div class="templates-grid">
           <div
             v-for="t in projectStore.templates"
@@ -329,22 +329,13 @@ function nextStep() {
   gap: 20px;
 }
 
-.type-badge {
-  background: #f1f5f9;
-  color: #0369a1;
-  font-size: 12px;
-  padding: 3px 10px;
-  border-radius: 12px;
-  font-weight: 500;
-}
-
 .section-desc {
   margin: 0 0 14px 0;
   font-size: 13px;
   color: #64748b;
 }
 
-/* 14 种模板网格 */
+/* 15 种模板网格 */
 .templates-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -393,22 +384,6 @@ function nextStep() {
 }
 .template-item.active .template-name {
   color: #1d4ed8;
-}
-
-.template-item-meta {
-  display: flex;
-  justify-content: flex-end;
-}
-.words-limit {
-  font-size: 11px;
-  color: #64748b;
-  background: #f1f5f9;
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-.template-item.active .words-limit {
-  background: #dbeafe;
-  color: #1e40af;
 }
 
 .template-notes-box {

@@ -601,39 +601,6 @@ function nextStep() {
   border-color: #2b6cff;
 }
 
-.generic-body {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-.generic-info p {
-  margin: 4px 0;
-  font-size: 14px;
-  color: #334155;
-}
-.status-tag {
-  font-size: 13px;
-  font-weight: 500;
-  padding: 3px 10px;
-  border-radius: 12px;
-}
-.status-tag.ready {
-  background: #dcfce7;
-  color: #15803d;
-}
-.status-tag.missing {
-  background: #fef3c7;
-  color: #b45309;
-}
-.text-muted {
-  color: #64748b;
-  font-size: 13px;
-}
-.text-warning {
-  color: #b45309;
-}
-
 .upload-dropzone {
   border: 2px dashed #cbd5e1;
   border-radius: 8px;

@@ -149,15 +149,9 @@ const currentChapter = computed(() => {
   );
 });
 
-const currentChapterText = computed({
-  get: () => {
-    const seq = currentChapter.value?.seq || projectStore.selectedChapterSeq || 1;
-    return projectStore.chapters[seq] || "";
-  },
-  set: (val: string) => {
-    const seq = currentChapter.value?.seq || projectStore.selectedChapterSeq || 1;
-    projectStore.saveChapter(engine.baseUrl, seq, val);
-  },
+const currentChapterText = computed(() => {
+  const seq = currentChapter.value?.seq || projectStore.selectedChapterSeq || 1;
+  return projectStore.chapters[seq] || "";
 });
 
 const currentChapterWords = computed(() => {

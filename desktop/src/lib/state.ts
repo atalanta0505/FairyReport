@@ -1,7 +1,8 @@
 /**
- * 状态持久化 — 配置存到 %LOCALAPPDATA%/EngConsultSystem/desktop-state.json。
+ * 状态持久化 — 便携模式优先落盘于 exe 同级 data/desktop-state.json，
+ * 否则存至 %LOCALAPPDATA%/EngConsultSystem/desktop-state.json。
  *
- * 文件访问控制限当前操作系统登录用户：由 Rust 命令 write_state 在用户私有目录
+ * 非便携模式下文件访问控制限当前操作系统登录用户：由 Rust 命令 write_state 在用户私有目录
  * （LOCALAPPDATA，默认仅当前登录用户可读写）落盘保存；
  * 浏览器开发预览形态（无 Tauri 运行时）自动回退至本地 localStorage。
  */

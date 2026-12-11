@@ -395,28 +395,6 @@ function goToStep(stepNum: number) {
   color: #64748b;
 }
 
-.user-email {
-  font-size: 12px;
-  color: #64748b;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.logout-btn {
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-  color: #475569;
-}
-.logout-btn:hover {
-  background: #f1f5f9;
-}
-
 .main-content {
   flex: 1;
   overflow-y: auto;
@@ -424,42 +402,5 @@ function goToStep(stepNum: number) {
 
 .wizard-content {
   height: 100%;
-}
-
-.step-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 20px;
-}
-.placeholder-card {
-  max-width: 500px;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 40px 30px;
-  text-align: center;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-.placeholder-icon {
-  font-size: 40px;
-  display: block;
-  margin-bottom: 12px;
-}
-.placeholder-card h3 {
-  margin: 0 0 8px 0;
-  color: #0f172a;
-  font-size: 18px;
-}
-.placeholder-card p {
-  color: #64748b;
-  font-size: 14px;
-  line-height: 1.5;
-  margin-bottom: 24px;
-}
-.btn-group {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
 }
 </style>

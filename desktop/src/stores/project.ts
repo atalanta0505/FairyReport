@@ -11,24 +11,9 @@ import type {
 import {
   clearProjectLocalStorage,
   deriveDefaultWritingOrder,
-  getChaptersStorageKey,
-  getFullReviewStorageKey,
-  getOutlineStorageKey,
-  getReviewsStorageKey,
   getStoredProjectName,
   getStoredStep,
-  getWritingOrderStorageKey,
-  loadChaptersFromLocal,
-  loadFullReviewFromLocal,
-  loadOutlineFromLocal,
-  loadReviewsFromLocal,
-  loadWritingOrderFromLocal,
   parseChaptersFromOutline,
-  saveChaptersToLocal,
-  saveFullReviewToLocal,
-  saveOutlineToLocal,
-  saveReviewsToLocal,
-  saveWritingOrderToLocal,
   setStoredProjectName,
   setStoredStep,
 } from "./projectStorage";
@@ -46,27 +31,9 @@ import type {
   ReviewProgress,
 } from "./slices/types";
 
-export {
-  deriveDefaultWritingOrder,
-  getChaptersStorageKey,
-  getFullReviewStorageKey,
-  getOutlineStorageKey,
-  getReviewsStorageKey,
-  getWritingOrderStorageKey,
-  loadChaptersFromLocal,
-  loadFullReviewFromLocal,
-  loadOutlineFromLocal,
-  loadReviewsFromLocal,
-  loadWritingOrderFromLocal,
-  parseChaptersFromOutline,
-  saveChaptersToLocal,
-  saveFullReviewToLocal,
-  saveOutlineToLocal,
-  saveReviewsToLocal,
-  saveWritingOrderToLocal,
-};
+export { parseChaptersFromOutline };
 
-export type { ChapterRevisionProgress, ChapterWritingProgress, ReviewProgress };
+export type { ChapterWritingProgress };
 
 export const useProjectStore = defineStore("project", () => {
   const currentStep = ref<number>(getStoredStep());

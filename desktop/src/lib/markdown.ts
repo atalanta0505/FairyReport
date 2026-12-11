@@ -8,8 +8,6 @@
 import type { ReviewIssue } from "./engineApi";
 import { renderMermaidToHtml } from "./mermaid";
 
-export { renderMermaidToHtml };
-
 export interface SubHeading {
   id: string;
   level: number;
@@ -484,7 +482,7 @@ export function normalizeMarkdown(md: string, knownHeadings?: string[]): string 
               );
               if (!isSecondSpecial) {
                 newLines.push("");
-                newLines.push(normFirst + (secondBody.startsWith(" ") ? "" : "") + secondBody);
+                newLines.push(normFirst + secondBody);
                 idx = c;
                 merged = true;
               }
@@ -704,7 +702,7 @@ export function extractReferences(text: string, ragContext?: string): ReferenceI
     }
   }
 
-  // 2. 匹配标准引用标签 [Z] 或 [Z-1] 或 [文献...]（向下兼容）
+  // 2. 匹配标准引用标签 [Z] 或 [Z-1]（向下兼容）
   const citationRegex = /\[Z(?::|：|-)?([a-zA-Z0-9_\-\u4e00-\u9fa5]*)\]/g;
   while ((m = citationRegex.exec(text)) !== null) {
     const rawTag = m[0];
