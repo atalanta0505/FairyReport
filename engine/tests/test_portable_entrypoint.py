@@ -48,7 +48,7 @@ def test_default_engine_data_dir_frozen_without_portable_falls_back(monkeypatch,
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(fake_exe))
 
-    assert Path(_default_engine_data_dir()) == local_app / "FairyReport"
+    assert Path(_default_engine_data_dir()) == local_app / "EngConsultSystem"
 
 
 def test_entrypoint_dispatch_routes_to_mcp_and_strips_flag(monkeypatch):

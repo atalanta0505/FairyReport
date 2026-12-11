@@ -1,5 +1,5 @@
 """
-Markdown -> Word (.docx) 导出 — 移植自根目录 exporter.py（出版级排版升级）。
+建设工程前期咨询智能分析与报告编制系统 — Markdown 至 Word (.docx) 出版级排版编译器。
 
 - 符合公文与出版级排版规范
 - 正文字体：仿宋 / Times New Roman，小四（12pt），1.35 倍行距，严格首行缩进 2 字符（24pt），两端对齐
@@ -678,7 +678,11 @@ def md_to_docx(
                 para_lines.append(next_stripped)
                 j += 1
 
-            merged_para = "".join(para_lines) if all(ord(c) > 127 for c in stripped[-1:] + (para_lines[1][:1] if len(para_lines) > 1 else "")) else " ".join(para_lines)
+            is_cjk_join = all(
+                ord(c) > 127
+                for c in stripped[-1:] + (para_lines[1][:1] if len(para_lines) > 1 else "")
+            )
+            merged_para = "".join(para_lines) if is_cjk_join else " ".join(para_lines)
             _add_formatted_paragraph(doc, merged_para)
             i = j
             continue
@@ -754,7 +758,15 @@ def _add_heading(doc: Document, text: str, level: int):
     for idx, part in enumerate(parts):
         if idx % 2 == 1:
             run = p.add_run(f"${part}$")
-            _format_run(run, font_name='Times New Roman', east_asia=east_asia, font_size=font_size, bold=bold, italic=True, color=color)
+            _format_run(
+                run,
+                font_name='Times New Roman',
+                east_asia=east_asia,
+                font_size=font_size,
+                bold=bold,
+                italic=True,
+                color=color,
+            )
         else:
             segments = _parse_inline_formatting(part)
             for seg_text, is_bold, is_italic in segments:
@@ -887,12 +899,16 @@ def _parse_mermaid_to_topology(mermaid_code: str):
     edges = []  # (from_id, to_id, label)
 
     edge_pattern = re.compile(
-        r'(?:==>\|[^|]+\||==\s*[^=>|]+?\s*==>|==>|-\.->\|[^|]+\||-\.\s*[^.\->|]+?\s*\.->|-\.->|\.->|-->\|[^|]+\||--\s*[^->|]+?\s*-->|-->|===\|[^|]+\||===|-\.-\|[^|]+\||-\.-|---\|[^|]+\||--\s*[^->|]+?\s*---|---)'
+        r'(?:==>\|[^|]+\||==\s*[^=>|]+?\s*==>|==>|-\.->\|[^|]+\||'
+        r'-\.\s*[^.\->|]+?\s*\.->|-\.->|\.->|-->\|[^|]+\||'
+        r'--\s*[^->|]+?\s*-->|-->|===\|[^|]+\||===|-\.-\|[^|]+\||'
+        r'-\.-|---\|[^|]+\||--\s*[^->|]+?\s*---|---)'
     )
 
     for line in lines:
         stripped = line.strip()
-        if not stripped or stripped.startswith('%%') or stripped.startswith('graph') or stripped.startswith('flowchart') or stripped.startswith('subgraph') or stripped == 'end' or stripped.startswith('classDef') or stripped.startswith('style') or stripped.startswith('class '):
+        skip_prefixes = ('%%', 'graph', 'flowchart', 'subgraph', 'classDef', 'style', 'class ')
+        if not stripped or stripped == 'end' or stripped.startswith(skip_prefixes):
             continue
 
         matches = list(edge_pattern.finditer(stripped))
@@ -931,7 +947,11 @@ def _parse_mermaid_to_topology(mermaid_code: str):
             u = parsed_ids[i]
             v = parsed_ids[i + 1]
             op = operators[i]
-            lbl_m = re.search(r'\|([^|]+)\|', op) or re.search(r'--\s*([^->|]+?)\s*-->', op) or re.search(r'==\s*([^=>|]+?)\s*==>', op)
+            lbl_m = (
+                re.search(r'\|([^|]+)\|', op)
+                or re.search(r'--\s*([^->|]+?)\s*-->', op)
+                or re.search(r'==\s*([^=>|]+?)\s*==>', op)
+            )
             edge_lbl = lbl_m.group(1).strip() if lbl_m else ""
             edges.append((u, v, edge_lbl))
             if u in nodes and v in nodes:
@@ -1323,7 +1343,8 @@ _BODY_STARTERS = (
     "截至", "目前", "当前", "根据", "按照", "依据", "随着",
     "经调查", "经核实", "经核算", "经评估", "经核查", "经分析", "经测算",
     "为贯彻", "为落实", "为推进", "为进一步", "为了",
-    "在宏观", "在中观", "在微观", "在产业", "在规划", "在政策", "在土地", "在资源", "在生态", "在环境", "在就业", "在市场", "在乡村", "在绿色",
+    "在宏观", "在中观", "在微观", "在产业", "在规划", "在政策", "在土地",
+    "在资源", "在生态", "在环境", "在就业", "在市场", "在乡村", "在绿色",
     "国内", "省内", "县域"
 )
 
@@ -1354,7 +1375,8 @@ def _split_heading_and_body(heading_text: str, known_headings: list = None) -> t
                 continue
             kh_clean = _clean_heading_text(kh)
             kh_escaped = re.escape(kh_clean)
-            m = re.match(rf'^((?:\d+(?:\.\d+)*\s+|（[一二三四五六七八九十\d]+）\s*|[一二三四五六七八九十]+[、\.\s]\s*)?{kh_escaped})\s*([:：，。—\-\s]*)(.*)$', text)
+            pat_prefix = r'(?:\d+(?:\.\d+)*\s+|（[一二三四五六七八九十\d]+）\s*|[一二三四五六七八九十]+[、\.\s]\s*)?'
+            m = re.match(rf'^({pat_prefix}{kh_escaped})\s*([:：，。—\-\s]*)(.*)$', text)
             if m:
                 h_part = m.group(1).strip()
                 rest = m.group(3).strip()
@@ -1365,7 +1387,8 @@ def _split_heading_and_body(heading_text: str, known_headings: list = None) -> t
                     return h_part, ""
 
     # 2. 检查多级编号与正文引导词解耦
-    num_m = re.match(r'^((?:\d+(?:\.\d+)*|（[一二三四五六七八九十\d]+）|[一二三四五六七八九十]+[、\.\s])\s*)?(.*)$', text)
+    num_pat = r'^((?:\d+(?:\.\d+)*|（[一二三四五六七八九十\d]+）|[一二三四五六七八九十]+[、\.\s])\s*)?(.*)$'
+    num_m = re.match(num_pat, text)
     if num_m:
         num_prefix = num_m.group(1) or ""
         rest_title = num_m.group(2).strip()
@@ -1555,7 +1578,10 @@ def build_merged_md(chapters: dict, include_refs: bool = True, project: str = ""
                     stripped_content = f"# {clean_exp}\n\n{rest_lines}" if rest_lines else f"# {clean_exp}"
                 else:
                     stripped_content = f"# {clean_exp}\n\n{stripped_content}"
-            elif re.match(r'^(第[一二三四五六七八九十百零\d]+章|[一二三四五六七八九十]+[、\.\s])[^\n:：。]{2,40}$', first_line):
+            elif re.match(
+                r'^(第[一二三四五六七八九十百零\d]+章|[一二三四五六七八九十]+[、\.\s])[^\n:：。]{2,40}$',
+                first_line,
+            ):
                 # 首行本身是公文或章标题，只是缺 #
                 rest_lines = stripped_content.split("\n", 1)[1].lstrip() if "\n" in stripped_content else ""
                 stripped_content = f"# {first_line}\n\n{rest_lines}" if rest_lines else f"# {first_line}"

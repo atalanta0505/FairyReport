@@ -1,5 +1,5 @@
 /**
- * 状态持久化 — token 与设置存到 %LOCALAPPDATA%/FairyReport/desktop-state.json。
+ * 状态持久化 — 配置存到 %LOCALAPPDATA%/EngConsultSystem/desktop-state.json。
  *
  * 文件 ACL 限当前用户：由 Rust 命令 write_state 在用户私有目录（LOCALAPPDATA，
  * 默认仅当前用户可访问）写入；密钥明文为 MVP 已知风险（发布前 keychain 加固）。

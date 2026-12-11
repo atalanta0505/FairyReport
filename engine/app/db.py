@@ -1,5 +1,5 @@
 """
-FairyReport 本地引擎 — 数据库引擎与会话管理（SQLAlchemy 同步）。
+建设工程前期咨询智能分析与报告编制系统 — 数据库引擎与会话管理（SQLAlchemy 同步）。
 """
 import sqlite3
 from datetime import datetime, timezone

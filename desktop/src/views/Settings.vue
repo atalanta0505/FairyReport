@@ -13,20 +13,6 @@ const fetchingModels = ref(false);
 const testingLlm = ref(false);
 const modelFetchMsg = ref<string>("");
 const customModel = ref(false);
-const DEEPSEEK_GUIDE_URL = "https://api-docs.deepseek.com/zh-cn/";
-
-async function onOpenApiKeyGuide() {
-  try {
-    if (typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined") {
-      const { open } = await import("@tauri-apps/plugin-shell");
-      await open(DEEPSEEK_GUIDE_URL);
-      return;
-    }
-  } catch {
-    /* 回退到浏览器打开 */
-  }
-  window.open(DEEPSEEK_GUIDE_URL, "_blank", "noopener,noreferrer");
-}
 
 function onPickModel(e: Event) {
   const picked = (e.target as HTMLSelectElement).value;
@@ -87,7 +73,7 @@ async function onTestEngine() {
   if (!settings.engineUrl || !settings.engineUrl.trim()) {
     try {
       await engine.start();
-      engineTestResult.value = "✅ 已启动本地独立计算引擎并成功就绪！工程底稿 100% 本地封闭。";
+      engineTestResult.value = "✅ 本地独立计算引擎连接就绪！工程项目底稿与关系型数据库均存储于本机。";
     } catch (err: any) {
       engineTestResult.value = `❌ 本地引擎启动异常：${err?.message || err || "未检测到本地引擎"}`;
     } finally {
@@ -118,7 +104,7 @@ async function onTestEngine() {
           <input
             v-model="settings.engineUrl"
             type="text"
-            placeholder="默认留空（纯本地物理隔离引擎，资料 100% 不出机）"
+            placeholder="默认留空（使用本机 127.0.0.1 本地计算引擎，项目底稿存储于本机）"
           />
           <button class="ghost" @click="onResetEngine">默认(本地)</button>
           <button class="ghost" :disabled="testingEngine" @click="onTestEngine">
@@ -136,21 +122,13 @@ async function onTestEngine() {
           {{ engineTestResult }}
         </p>
         <p class="field-desc">
-          💡 提示：默认留空为<strong>纯本地引擎模式</strong>（工程底稿 100% 封闭在本地电脑，物理级隔离，零上传）。
+          💡 提示：默认留空为<strong>本地优先引擎模式</strong>（项目工程底稿与数据库存储于本机磁盘；推理接口可对接单位内网私有化模型网关或合规商用模型服务）。
         </p>
       </div>
     </section>
 
     <section class="group">
-      <h3>
-        LLM 配置（<a
-          :href="DEEPSEEK_GUIDE_URL"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="guide-link"
-          @click.prevent="onOpenApiKeyGuide"
-        >DeepSeek API-Key 官方申请指南</a>）
-      </h3>
+      <h3>大模型推理服务配置（兼容 OpenAI 协议）</h3>
       <div class="field">
         <label>API Key</label>
         <input v-model="settings.llmKey" type="password" placeholder="sk-..." />

@@ -618,7 +618,7 @@ export function extractReferences(text: string, ragContext?: string): ReferenceI
 
     if (prefix.startsWith("网")) {
       type = "web";
-      typeLabel = "百度联网";
+      typeLabel = "权威联网";
       // 尝试提取真实 URL（从正文、附带格式或 ragContext 中）
       const escapedTitle = content.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const urlPattern = new RegExp(`【(?:网|网络)[:：]\\s*${escapedTitle}】\\s*\\n?\\s*(https?:\\/\\/[^\\s\\n>"\\]]+)`);
@@ -1392,7 +1392,7 @@ export function assignGlobalRefNumbers(
 
       if (prefix.startsWith("网")) {
         type = "web";
-        typeLabel = "百度联网";
+        typeLabel = "权威联网";
         const escapedTitle = content.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const urlPattern = new RegExp(`【(?:网|网络)[:：]\\s*${escapedTitle}】\\s*\\n?\\s*(https?:\\/\\/[^\\s\\n>"\\]]+)`);
         const urlMatch = text.match(urlPattern);

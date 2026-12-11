@@ -1,7 +1,7 @@
 """
-FairyReport 本地引擎 — 全局配置（pydantic-settings）。
+建设工程前期咨询智能分析与报告编制系统 — 全局运行配置（pydantic-settings）。
 
-优先级：环境变量 > 默认值。ENGINE_DATA_DIR 默认 %LOCALAPPDATA%/FairyReport。
+优先级：环境变量 > 默认值。ENGINE_DATA_DIR 默认 %LOCALAPPDATA%/EngConsultSystem。
 """
 import os
 import sys
@@ -14,9 +14,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 def _default_engine_data_dir() -> str:
     """解析引擎数据根目录：
     1. 环境变量 ENGINE_DATA_DIR 优先；
-    2. 便携模式：PyInstaller 冻结运行且可执行文件同级存在 .portable 标记时，自动使用 <exe同级>/data
-       （确保独立调用 fairyreport-engine.exe --mcp 时与桌面端共享便携数据与离线向量模型）；
-    3. 系统默认：%LOCALAPPDATA%/FairyReport（非 Windows 回退至 ~/FairyReport）。
+    2. 便携模式：冻结运行且可执行文件同级存在 .portable 标记时，自动使用 <exe同级>/data；
+    3. 系统默认：%LOCALAPPDATA%/EngConsultSystem（非 Windows 回退至 ~/EngConsultSystem）。
     """
     env = os.environ.get("ENGINE_DATA_DIR")
     if env:
@@ -27,8 +26,8 @@ def _default_engine_data_dir() -> str:
             return str(exe_dir / "data")
     local = os.environ.get("LOCALAPPDATA")
     if local:
-        return str(Path(local) / "FairyReport")
-    return str(Path.home() / "FairyReport")
+        return str(Path(local) / "EngConsultSystem")
+    return str(Path.home() / "EngConsultSystem")
 
 
 class Settings(BaseSettings):
@@ -74,7 +73,7 @@ class Settings(BaseSettings):
 
 settings = Settings(engine_data_dir=_default_engine_data_dir())
 
-# FRL-003：确保 overlap < size，防止 _chunk_segment 死循环
+# 确保 overlap < size，防止分段切片死循环
 if settings.chunk_overlap >= settings.chunk_size:
     warnings.warn(
         f"CHUNK_OVERLAP ({settings.chunk_overlap}) >= CHUNK_SIZE ({settings.chunk_size}),"

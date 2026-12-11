@@ -227,10 +227,13 @@ def get_writing_order_reason(report_type: str) -> str:
         return tmpl["writing_order_reason"]
     order = get_writing_order(report_type)
     if order and len(order) > 1 and order[0] != 1:
-        return "先完成背景、需求、选址、工程方案及投资等主体论证章节，再汇总提炼第一章概述与综合结论，确保全书数据逻辑自洽与高效推演。"
+        return (
+            "先完成背景、需求、选址、工程方案及投资等主体论证章节，"
+            "再汇总提炼第一章概述与综合结论，确保全书数据逻辑自洽与高效推演。"
+        )
     return "按照报告标准章节结构依次推进编写，确保各章节逻辑严密衔接。"
 
 
 def require_installed() -> None:
-    """显式要求模板可用（已安装知识包或存在本地内置 templates）；均不可用则抛 TemplatesNotInstalled（路由映射 409）。"""
+    """显式要求模板可用（已安装知识包或存在本地内置 templates）；不可用则抛 409。"""
     _templates_dir()

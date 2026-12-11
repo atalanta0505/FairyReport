@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FairyReport",
-  "version": "1.6.6",
-  "identifier": "com.fairyreport.desktop",
+  "productName": "建设工程前期咨询智能分析与报告编制系统",
+  "version": "1.0.0",
+  "identifier": "cn.engconsult.report.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "FairyReport",
+        "title": "建设工程前期咨询智能分析与报告编制系统 V1.0",
         "width": 1100,
         "height": 750,
         "resizable": true,

@@ -49,7 +49,7 @@ watch(
             </div>
             <div class="stepper-text">
               <span class="stepper-title">三源知识检索</span>
-              <span class="stepper-desc">底稿数据 + 行业规程 + 百度联网 RAG</span>
+              <span class="stepper-desc">底稿数据 + 行业规程 + 权威联网 RAG</span>
             </div>
           </div>
 

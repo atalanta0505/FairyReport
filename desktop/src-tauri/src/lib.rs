@@ -182,7 +182,7 @@ fn check_engine_health(port: u16) -> Result<bool, String> {
     }
 }
 
-/// 数据目录：优先检测是否为便携绿色模式（exe 同级存在 .portable 标记或 data 目录），否则回退到 %LOCALAPPDATA%/FairyReport。
+/// 数据目录：优先检测是否为便携绿色模式（exe 同级存在 .portable 标记或 data 目录），否则使用 %LOCALAPPDATA%/EngConsultSystem。
 fn state_dir() -> Result<PathBuf, String> {
     if let Ok(current_exe) = std::env::current_exe() {
         if let Some(parent) = current_exe.parent() {
@@ -195,7 +195,7 @@ fn state_dir() -> Result<PathBuf, String> {
         }
     }
     let local = std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA 未设置".to_string())?;
-    Ok(PathBuf::from(local).join("FairyReport"))
+    Ok(PathBuf::from(local).join("EngConsultSystem"))
 }
 
 fn state_path() -> Result<PathBuf, String> {
@@ -276,7 +276,7 @@ pub fn run() {
             log_from_js,
         ])
         .build(tauri::generate_context!())
-        .expect("error while running FairyReport desktop application");
+        .expect("error while running desktop application");
 
     app.run(|_app_handle, event| {
         match event {

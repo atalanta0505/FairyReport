@@ -1,5 +1,5 @@
 """
-FairyReport 本地引擎 — FastAPI 入口（仅绑定 127.0.0.1）。
+建设工程前期咨询智能分析与报告编制系统 — 本地服务引擎入口（仅绑定 127.0.0.1）。
 
 运行（仓库根目录）：
     python -m engine.app.main
@@ -18,11 +18,15 @@ from .writing.router import router as writing_router
 
 from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="FairyReport Engine", version="1.6.6")
+app = FastAPI(title="建设工程前期咨询智能分析与报告编制系统引擎", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://testserver"],
+    allow_origin_regex=(
+        r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$"
+        r"|^https?://tauri\.localhost$|^tauri://localhost$"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -43,7 +47,7 @@ def health():
     return {"status": "ok", "host": settings.host}
 
 
-# ── 静态 Web 资源托管（支持云端单端口一键托管浏览器界面）──
+# ── 本地前端构建产物静态资源托管（仅服务本机回环访问）──
 import os
 from pathlib import Path
 from fastapi.responses import FileResponse
@@ -74,9 +78,14 @@ def main() -> None:
     import os
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="FairyReport Local Engine")
+    parser = argparse.ArgumentParser(description="建设工程前期咨询智能分析与报告编制系统本地引擎")
     parser.add_argument("--host", default=os.environ.get("HOST", settings.host), help="绑定主机地址")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", str(settings.port))), help="绑定端口")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("PORT", str(settings.port))),
+        help="绑定端口",
+    )
     args = parser.parse_args()
 
     uvicorn.run(
