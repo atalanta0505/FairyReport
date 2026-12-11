@@ -1,5 +1,3 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use std::fs;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -20,7 +18,7 @@ fn kill_engine_process() {
                 // PyInstaller onefile 会先启动引导进程再派生真实 Python 子进程，
                 // 必须使用 taskkill /F /T 强杀整棵子进程树，防止遗留后台孤儿进程与文件句柄锁定
                 let _ = Command::new("taskkill")
-                    .args(&["/F", "/T", "/PID", &pid.to_string()])
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
                     .creation_flags(CREATE_NO_WINDOW)
                     .status();
             }
@@ -235,7 +233,7 @@ fn read_state() -> Result<String, String> {
     Ok(sanitized)
 }
 
-/// 写入持久化状态文件（目录与文件均位于用户私有 LOCALAPPDATA，ACL 继承为仅当前用户）。
+/// 写入持久化状态文件（便携模式位于 exe 同级 data 目录，否则位于用户私有 %LOCALAPPDATA%/EngConsultSystem，ACL 继承为仅当前用户）。
 #[tauri::command]
 fn write_state(content: String) -> Result<(), String> {
     let dir = state_dir()?;
@@ -292,14 +290,27 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    #[cfg(debug_assertions)]
     #[test]
+    fn test_find_engine_skipped_in_debug() {
+        assert!(
+            find_engine_binary().is_none(),
+            "Debug build should skip standalone binary and fall back to source uvicorn"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    #[ignore = "requires packaged fairyreport-engine binary"]
     fn test_find_engine() {
         let bin = find_engine_binary();
         println!("Found engine binary: {:?}", bin);
         assert!(bin.is_some(), "Engine binary should be found");
     }
 
+    #[cfg(not(debug_assertions))]
     #[test]
+    #[ignore = "requires packaged fairyreport-engine binary"]
     fn test_start_and_stop_engine() {
         let res = start_local_engine(8035);
         println!("start_local_engine result: {:?}", res);
