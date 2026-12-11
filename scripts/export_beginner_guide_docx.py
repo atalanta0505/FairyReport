@@ -3,15 +3,14 @@ FairyReport 快速上手操作指南 — 出版级 Word (.docx) 排版与导出�
 """
 
 import json
-import os
 import re
 from pathlib import Path
 from docx import Document
-from docx.shared import Pt, Cm, Inches, RGBColor
+from docx.shared import Pt, Cm, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
 from docx.enum.section import WD_SECTION
-from docx.oxml import parse_xml, OxmlElement
+from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -22,7 +21,6 @@ def app_version() -> str:
     with open(REPO_ROOT / "desktop" / "package.json", encoding="utf-8") as fh:
         return json.load(fh)["version"]
 DOCS_DIR = REPO_ROOT / "docs"
-IMAGES_DIR = DOCS_DIR / "images"
 OUTPUT_DOCX_DOCS = DOCS_DIR / "FairyReport_快速上手操作指南.docx"
 OUTPUT_DOCX_DIST = REPO_ROOT / "dist" / "FairyReport_快速上手操作指南.docx"
 
@@ -200,7 +198,7 @@ def create_cover_page(doc: Document):
 
 
 def create_toc_page(doc: Document):
-    """构建专业目录页（Section 2），包含原生 Word TOC 域与可视化精美目录列表。"""
+    """构建静态可视化目录页（Section 2，当前使用预置目录项列表，未插入 Word TOC 域）。"""
     toc_sec = doc.add_section(WD_SECTION.NEW_PAGE)
     apply_margins(toc_sec)
     toc_sec.header.is_linked_to_previous = False
@@ -498,80 +496,6 @@ def add_callout_box(doc: Document, title: str, points: list):
     p_after.paragraph_format.first_line_indent = Pt(0)
 
 
-def add_pipeline_flowchart_table(doc: Document):
-    """
-    将 Mermaid 流程图转换为现代出版级五阶段流水线表。
-    """
-    table = doc.add_table(rows=3, cols=5)
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    tblPr = table._tbl.tblPr
-
-    # 边框
-    tblBorders = parse_xml(
-        rf'<w:tblBorders {nsdecls("w")}>'
-        rf'  <w:top w:val="single" w:sz="12" w:space="0" w:color="1E3A8A"/>'
-        rf'  <w:bottom w:val="single" w:sz="12" w:space="0" w:color="1E3A8A"/>'
-        rf'  <w:left w:val="none"/>'
-        rf'  <w:right w:val="none"/>'
-        rf'  <w:insideH w:val="single" w:sz="4" w:space="0" w:color="{COLOR_BORDER}"/>'
-        rf'  <w:insideV w:val="single" w:sz="4" w:space="0" w:color="{COLOR_BORDER}"/>'
-        rf'</w:tblBorders>'
-    )
-    tblPr.append(tblBorders)
-
-    col_widths = [Cm(3.08), Cm(3.08), Cm(3.08), Cm(3.08), Cm(3.08)]
-    stages = [
-        ("步骤 1", "项目与资料", "新建项目建档\n支持资料留空直接起草"),
-        ("步骤 2", "模板与大纲", "15类专业报告预置\n现行标准骨架刚性锁定"),
-        ("步骤 3", "章节写作", "全网权威检索溯源\n自动绘制规范工程三线表"),
-        ("步骤 4", "审阅修改", "专家诊断总台账把关\n局部精准修补不损上下文"),
-        ("步骤 5", "成果导出", "综合自洽度100分复核\n一键输出出版级Word文档"),
-    ]
-
-    for c_idx, (st_num, st_name, st_desc) in enumerate(stages):
-        # 1. 阶段序号头
-        c1 = table.cell(0, c_idx)
-        c1.width = col_widths[c_idx]
-        shd1 = parse_xml(rf'<w:shd {nsdecls("w")} w:fill="1E3A8A"/>')
-        c1._tc.get_or_add_tcPr().append(shd1)
-        p1 = c1.paragraphs[0]
-        p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p1.paragraph_format.space_before = Pt(4)
-        p1.paragraph_format.space_after = Pt(4)
-        r1 = p1.add_run(st_num)
-        format_run(r1, font_name="Arial", east_asia="黑体", font_size=Pt(10), bold=True, color=RGBColor(0xFF, 0xFF, 0xFF))
-
-        # 2. 阶段名称
-        c2 = table.cell(1, c_idx)
-        c2.width = col_widths[c_idx]
-        shd2 = parse_xml(rf'<w:shd {nsdecls("w")} w:fill="F1F5F9"/>')
-        c2._tc.get_or_add_tcPr().append(shd2)
-        p2 = c2.paragraphs[0]
-        p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p2.paragraph_format.space_before = Pt(4)
-        p2.paragraph_format.space_after = Pt(4)
-        r2 = p2.add_run(st_name)
-        format_run(r2, font_name="Times New Roman", east_asia="黑体", font_size=Pt(10.5), bold=True, color=COLOR_PRIMARY)
-
-        # 3. 核心机制
-        c3 = table.cell(2, c_idx)
-        c3.width = col_widths[c_idx]
-        shd3 = parse_xml(rf'<w:shd {nsdecls("w")} w:fill="FFFFFF"/>')
-        c3._tc.get_or_add_tcPr().append(shd3)
-        p3 = c3.paragraphs[0]
-        p3.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p3.paragraph_format.space_before = Pt(4)
-        p3.paragraph_format.space_after = Pt(4)
-        p3.paragraph_format.line_spacing = 1.2
-        r3 = p3.add_run(st_desc)
-        format_run(r3, font_name="Times New Roman", east_asia="仿宋", font_size=Pt(9), color=COLOR_TITLE)
-
-    p_post = doc.add_paragraph()
-    p_post.paragraph_format.space_before = Pt(4)
-    p_post.paragraph_format.space_after = Pt(8)
-    p_post.paragraph_format.first_line_indent = Pt(0)
-
-
 # ──────────────────────────── Markdown 渲染层 ────────────────────────────
 # 正文内容以 docs/BEGINNER_GUIDE.md 为唯一来源，避免脚本与文档各写一份。
 _INLINE_BOLD = re.compile(r"\*\*(.+?)\*\*")
@@ -713,7 +637,7 @@ def render_markdown(doc: Document, markdown_text: str):
 
 
 def build_beginner_guide_docx():
-    """主构建函数：严格根据 docs/BEGINNER_GUIDE.md 内容生成出版级 Word。"""
+    """主构建函数：正文依据 docs/BEGINNER_GUIDE.md 渲染，封面与目录页使用脚本预置结构生成出版级 Word。"""
     print("开始构建 FairyReport 快速上手操作指南 Word 文档...")
     doc = Document()
 

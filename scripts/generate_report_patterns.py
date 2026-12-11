@@ -4,9 +4,8 @@
 每个模板均具备出版级排版规范：
 - 封面页：报告类型标题、副标题（初稿）、留空的编制单位/资质/时间
 - 目录页：标准“目    录”标题与点导线制表位，无 updateFields 弹窗警告
-- 正文节：独立页眉（带下划线）、居中页脚页码
+- 正文节：独立页眉、居中页脚页码
 """
-from datetime import datetime
 from pathlib import Path
 from docx import Document
 from docx.enum.section import WD_SECTION

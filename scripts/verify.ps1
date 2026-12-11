@@ -1,16 +1,17 @@
 <#
-    FairyReport_lite - pipeline gate verifier (task V2-T50)
+    FairyReport_lite - pipeline gate verifier
 
-    Runs the five repository gates in order and emits one structured result set
-    that both Maker and Checker paste into their reports, plus the git state
-    observed before and after the run (Checker read-only self-evidence).
+    Runs the five repository gates in order and emits one structured result set,
+    plus the git state observed before and after the run.
 
         powershell -NoProfile -File scripts\verify.ps1
         powershell -NoProfile -File scripts\verify.ps1 -Fast              # skip the frontend production build
         powershell -NoProfile -File scripts\verify.ps1 -Only unit-engine  # run selected gates only
+        powershell -NoProfile -File scripts\verify.ps1 -KeepGoing         # run remaining gates even after a failure
+        powershell -NoProfile -File scripts\verify.ps1 -TailLines 60      # number of failure output lines to display
         powershell -NoProfile -File scripts\verify.ps1 -Json report.json  # also write the JSON report to a file
 
-    Exit code is 0 when every executed gate passed, 1 otherwise.
+    Exit code is 0 when every executed gate passed, 1 on gate failure, 2 on invalid arguments or empty selection.
     pwsh 7 works too where it is installed; this host only ships Windows
     PowerShell 5.1, so the documented form uses `powershell`.
 

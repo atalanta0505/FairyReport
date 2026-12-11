@@ -2,14 +2,13 @@
 # -*- coding: utf-8 -*-
 """
 脚本：verify_standard_docx_export.py
-功能：使用报告全要素样本数据，调用升级后的 exporter.py 生成 standard_export_demo.docx，
+功能：使用报告全要素样本数据，调用 engine/app/export/docx_builder.py 生成 standard_export_demo.docx，
       并严密检验封面排版、自动目录域（TOC）、正文独立分节、页眉横线、页脚重置、三线表及参考文献附链。
 """
 import os
 import sys
 from docx import Document
 from docx.shared import Pt
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 # 确保能直接导入 engine 模块
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -103,7 +102,7 @@ def main():
     print("[*] 开始执行 Word 导出标准初稿排版验证...")
     print(f"[*] 目标产物路径: {output_path}")
 
-    # 调用升级后的 exporter.md_to_docx
+    # 调用 engine/app/export/docx_builder.md_to_docx
     md_to_docx(
         md_content=SAMPLE_REPORT_MD,
         output_path=output_path,
@@ -151,7 +150,6 @@ def main():
     print("    - 封面无页眉无页脚隔离: [通过]")
 
     # 2. 验证 Section 2: 目录
-    sec_toc = sections[1]
     all_paras_xml = "".join(p._p.xml for p in paragraphs)
     print("  • 自动目录页 (TOC) 校验：")
     assert any("目    录" in p.text for p in paragraphs)

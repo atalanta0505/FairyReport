@@ -4,7 +4,6 @@
 用法：python scripts/export_user_guide_docx.py
 """
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -26,9 +25,6 @@ from export_beginner_guide_docx import (  # noqa: E402
     COLOR_TITLE,
     DOCS_DIR,
     REPO_ROOT,
-    add_bullet_item,
-    add_heading_1,
-    add_heading_2,
     apply_margins,
     format_run,
     render_markdown,

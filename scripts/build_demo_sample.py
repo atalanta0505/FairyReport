@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -366,34 +365,6 @@ def _docx_to_page_images(docx_path: Path, max_pages: int = 8, dpi: int = 150) ->
         return imgs
 
 
-def _find_best_table_page_index(docx_path: Path, total_pages: int) -> int:
-    """定位包含『表 1-1』三线表的真实页码索引。"""
-    import fitz
-    import win32com.client
-
-    with tempfile.TemporaryDirectory() as tmp:
-        pdf_path = Path(tmp) / "probe.pdf"
-        word = win32com.client.DispatchEx("Word.Application")
-        word.Visible = False
-        word.DisplayAlerts = 0
-        try:
-            doc = word.Documents.Open(str(docx_path.resolve()), ReadOnly=True)
-            doc.SaveAs(str(pdf_path.resolve()), FileFormat=17)
-            doc.Close(False)
-        finally:
-            word.Quit()
-
-        pdf = fitz.open(str(pdf_path))
-        try:
-            for i, page in enumerate(pdf):
-                txt = page.get_text("text")
-                if "主要技术经济指标" in txt and "12,000" in txt:
-                    return i
-        finally:
-            pdf.close()
-    return min(2, max(0, total_pages - 1))
-
-
 def build_before_after_image(clean_docx: Path, output_png: Path) -> None:
     """合成真实 Microsoft Word 渲染的左右对比图（左：普通粘贴灾难；右：FairyReport 真实封面+三线表页）。"""
     with tempfile.TemporaryDirectory() as tmp:
@@ -474,7 +445,7 @@ def build_before_after_image(clean_docx: Path, output_png: Path) -> None:
 
     page_h = 786
     # 左栏居中贴入（限制最大宽度不越框）
-    bw, _ = paste_page(before_img, 58, 206, page_h, max_w=564)
+    paste_page(before_img, 58, 206, page_h, max_w=564)
     # 右栏双页并排（封面 + 标准三线表正文页）
     w1, _ = paste_page(cover_img, 706, 206, page_h, max_w=566)
     paste_page(table_img, 706 + w1 + 26, 206, page_h, max_w=566)

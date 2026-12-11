@@ -1,4 +1,4 @@
-# FairyReport 云端/本地后端引擎核心依赖
+# FairyReport 本地后端引擎核心依赖（不含测试与打包工具）
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.8.0

@@ -9,7 +9,7 @@
     --no-github       跳过更新 GitHub Release（仅生成校验与说明文件）
     --upload-zip      顺带把便携包也上传到 GitHub Release（默认只传校验文件）
 
-约定：版本号唯一来源 desktop/package.json；说明正体取自 CHANGELOG.md 对应版本段落。
+约定：命令行传入版本号（若与 desktop/package.json 不一致会给出提示并按传入值继续）；说明正文取自 CHANGELOG.md 对应版本段落。
 """
 import argparse
 import hashlib

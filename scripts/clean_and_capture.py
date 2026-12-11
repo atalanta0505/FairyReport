@@ -1,6 +1,6 @@
 """
 安全隔离模式下使用本机 Edge (CDP) 自动化截取最新无登录版 UI 界面（5 步实机图）
-并基于 ffmpeg 合成 6~8 秒超高清晰度核心亮点 GIF（docs/images/demo_highlight.gif）。
+并基于 Pillow 合成 6 帧（约 14.8 秒）高清核心亮点 GIF（docs/images/demo_highlight.gif）。
 
 安全特性：
 1. 绝不触碰用户本地 %LOCALAPPDATA%/FairyReport 或仓库 data/ 目录，全程使用隔离临时 ENGINE_DATA_DIR；
