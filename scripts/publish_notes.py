@@ -14,10 +14,12 @@
 import argparse
 import hashlib
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_notes import extract as extract_changelog_section  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OWNER = "atalanta0505"
@@ -31,11 +33,11 @@ def package_version() -> str:
 
 def changelog_entry(version: str) -> str:
     text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    match = re.search(rf"^##\s+v{re.escape(version)}\b.*?(?=^##\s|\Z)", text, re.S | re.M)
-    if not match:
+    extracted = extract_changelog_section(version, text).strip()
+    if extracted == f"Release v{version.lstrip('v')}":
         print(f"警告：CHANGELOG.md 中没有 v{version} 段落，说明将只包含下载信息。")
         return f"## v{version}"
-    return match.group(0).strip()
+    return extracted
 
 
 def sha256_of(path: Path) -> str:

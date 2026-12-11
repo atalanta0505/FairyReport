@@ -8,18 +8,18 @@
     "source": "github"
   },
   "version_detail": {
-    "version": "1.6.6"
+    "version": "1.0.0"
   },
   "packages": [
     {
       "registry_name": "pypi",
       "name": "fairyreport-mcp",
-      "version": "1.6.6",
+      "version": "1.0.0",
       "runtime_hint": "uvx",
       "environment_variables": [
         {
           "name": "ENGINE_DATA_DIR",
-          "description": "Optional local directory for storing project materials, vector indexes, and exported DOCX reports (defaults to ./data).",
+          "description": "Optional local directory for storing project materials, vector indexes, and exported DOCX reports (defaults to %LOCALAPPDATA%/EngConsultSystem on Windows or ~/EngConsultSystem on macOS/Linux).",
           "is_required": false
         },
         {

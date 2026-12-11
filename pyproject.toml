@@ -7,7 +7,7 @@ name = "fairyreport-mcp"
 version = "1.0.0"
 description = "Local-first structured consulting & engineering report workbench and MCP Server (15 report templates, 3-source RAG, cross-chapter numerical consistency verification, publication-grade DOCX export)."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.10"
 authors = [
     { name = "atalanta0505" }
@@ -29,12 +29,8 @@ dependencies = [
     "pydantic>=2.8.0",
     "pydantic-settings>=2.4.0",
     "sqlalchemy>=2.0.0",
-    "openai>=1.40.0",
     "python-docx>=1.1.0",
-    "docx2txt>=0.8",
     "openpyxl>=3.1.0",
-    "python-dotenv>=1.0.0",
-    "markdownify>=0.12.0",
     "httpx>=0.27.0",
     "beautifulsoup4>=4.12.0",
     "pypdf>=5.0.0",

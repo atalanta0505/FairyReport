@@ -61,14 +61,10 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/src-tauri/binaries/
 build_engine_pyinstaller/
-engine/generic_pack/*.zip
-scratch/
 
 # Documentation website & private deploy script (kept locally, not published to GitHub)
 site/
 scripts/deploy_site.ps1
 
-# Test exports and generated packs
-standard_export_demo.docx
-backend/pack/
+# Generated release notes
 /release-notes.md

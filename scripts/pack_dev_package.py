@@ -1,6 +1,6 @@
 """
 FairyReport 纯净开发源码包打包脚本
-生成目标：dist/FairyReport-Dev-Source-v1.6.6.zip
+生成目标：dist/FairyReport-Dev-Source-v<版本>.zip（版本号自动读取 desktop/package.json）
 用途：将本项目打包迁移至另一台未配置环境的 Windows 电脑接续开发
 特性：
 1. 包含完整前后端源码、Tauri 桌面外壳、测试套件、构建脚本、行业规程与15类Word模板；
@@ -8,6 +8,7 @@ FairyReport 纯净开发源码包打包脚本
 3. 严格剔除 .env 密钥、个人项目业务数据 (data/projects/)、node_modules 与数GB的 Rust 编译缓存；
 4. 附带《docs/DEV_SETUP.md》新电脑开发环境配置与接续开发指引，解压即可照着搭建环境。
 """
+import json
 import os
 import re
 import shutil
@@ -22,11 +23,18 @@ if hasattr(sys.stdout, "reconfigure"):
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DIST_DIR = REPO_ROOT / "dist"
-PACKAGE_NAME = "FairyReport-Dev-Source-v1.6.6"
+
+
+def _package_version() -> str:
+    with open(REPO_ROOT / "desktop" / "package.json", encoding="utf-8") as fh:
+        return json.load(fh)["version"]
+
+
+PACKAGE_NAME = f"FairyReport-Dev-Source-v{_package_version()}"
 STAGE_DIR = DIST_DIR / "stage_dev_pack" / PACKAGE_NAME
 OUTPUT_ZIP = DIST_DIR / f"{PACKAGE_NAME}.zip"
 
-# 绝对排除的目录
+# 绝对排除的目录（注意：绝不全局排除 "projects"，避免误剔 engine/app/projects/）
 EXCLUDE_DIRS = {
     "__pycache__",
     ".pytest_cache",
@@ -37,9 +45,7 @@ EXCLUDE_DIRS = {
     "node_modules",
     "target",
     "binaries",
-    "projects",
     "site",
-    "stage_cloud_deploy",
     "stage_dev_pack",
     "build",
     "build_engine_pyinstaller",
@@ -55,22 +61,23 @@ EXCLUDE_EXTS = {
     ".db",
 }
 
-def safe_copy_tree(src: Path, dst: Path, ignore_names=None):
-    """递归拷贝目录，自动过滤缓存与敏感目录。"""
+
+def safe_copy_tree(src: Path, dst: Path):
+    """递归拷贝目录，自动过滤缓存、data/projects 业务数据与敏感凭据。"""
     if not src.exists():
         return
     dst.mkdir(parents=True, exist_ok=True)
     for entry in src.iterdir():
         if entry.name in EXCLUDE_DIRS:
             continue
-        if entry.name.startswith(".env") and entry.name != ".env.example":
+        if entry.is_dir() and entry.resolve() == (REPO_ROOT / "data" / "projects").resolve():
             continue
-        if ignore_names and entry.name in ignore_names:
+        if entry.name.startswith(".env") and entry.name != ".env.example":
             continue
 
         target = dst / entry.name
         if entry.is_dir():
-            safe_copy_tree(entry, target, ignore_names)
+            safe_copy_tree(entry, target)
         else:
             if entry.suffix.lower() in EXCLUDE_EXTS:
                 continue
@@ -184,6 +191,9 @@ def main():
 
     # (9) 根目录核心配置文件
     root_files = [
+        "pyproject.toml",
+        "server.json",
+        "CHANGELOG.md",
         "requirements.txt",
         "requirements-engine.txt",
         "pytest.ini",

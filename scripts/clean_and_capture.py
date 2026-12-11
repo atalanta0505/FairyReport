@@ -331,18 +331,9 @@ async def capture_all_steps(cdp_port: int, ui_url: str) -> None:
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    candidates = (
-        ["C:/Windows/Fonts/msyhbd.ttc", "C:/Windows/Fonts/simhei.ttf"]
-        if bold
-        else ["C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/simsun.ttc"]
-    )
-    for path in candidates:
-        if Path(path).exists():
-            try:
-                return ImageFont.truetype(path, size=size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+    from build_demo_sample import _load_font as _shared_load_font
+
+    return _shared_load_font(size, bold=bold)
 
 
 def build_highlight_gif() -> None:
@@ -525,7 +516,7 @@ def run_capture() -> None:
 
             asyncio.run(capture_all_steps(cdp_port, f"http://127.0.0.1:{ui_port}"))
 
-            print("[4/4] Building crisp highlight GIF with ffmpeg...")
+            print("[4/4] Building crisp highlight GIF with Pillow...")
             build_highlight_gif()
             print("ALL DONE! User local data was completely untouched.")
         finally:

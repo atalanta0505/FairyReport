@@ -156,8 +156,8 @@ def main():
     print("    - “目    录”居中标题: [通过]")
     assert 'TOC \\o "1-3"' in all_paras_xml
     print("    - Word 原生 TOC 域字段: [通过]")
-    assert "updateFields" in doc.settings.element.xml
-    print("    - 打开文档自动更新域开关 (updateFields): [通过]")
+    assert "updateFields" not in doc.settings.element.xml
+    print("    - 禁止写入 updateFields（避免 Word 打开弹窗警告）: [通过]")
 
     # 3. 验证 Section 3: 正文分节、页眉页脚
     sec_body = sections[2]

@@ -3,7 +3,6 @@
 
 用法：python scripts/export_user_guide_docx.py
 """
-import json
 import sys
 from pathlib import Path
 
@@ -25,6 +24,7 @@ from export_beginner_guide_docx import (  # noqa: E402
     COLOR_TITLE,
     DOCS_DIR,
     REPO_ROOT,
+    app_version,
     apply_margins,
     format_run,
     render_markdown,
@@ -35,11 +35,6 @@ OUTPUTS = [
     DOCS_DIR / "FairyReport_用户操作手册.docx",
     REPO_ROOT / "dist" / "FairyReport_用户操作手册.docx",
 ]
-
-
-def app_version() -> str:
-    with open(REPO_ROOT / "desktop" / "package.json", encoding="utf-8") as fh:
-        return json.load(fh)["version"]
 
 
 def cover(doc: Document, subtitle: str):
