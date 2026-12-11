@@ -8,7 +8,6 @@ import os
 import httpx
 import pytest
 
-from engine.app.generic.store import set_transport as set_gen_transport
 from engine.app.writing import llm_client as llm_mod
 from engine.app.writing.llm_client import set_transport as set_llm_transport
 from engine.tools.build_generic_pack import build_pack
@@ -64,29 +63,18 @@ def _set_llm(stub: LLMStub) -> LLMStub:
 
 @pytest.fixture
 def installed_pack(client, tmp_path):
-    """构建 stub 通用包（含 kexingxing_yanjiu.json 模板）并安装到引擎。"""
+    """构建本地离线 stub 知识包并直接安装到引擎。"""
     out = tmp_path / "pack_out"
     manifest = build_pack(str(out), source=WRITING_SOURCE, stub=True)
-    zip_bytes = (out / "pack.zip").read_bytes()
-
-    class GenStub:
-        def __init__(self, m, z):
-            self.m = m
-            self.z = z
-
-        def handle(self, req):
-            if req.url.path == "/api/pack/manifest":
-                return httpx.Response(200, json=self.m)
-            if req.url.path == "/api/pack/download":
-                return httpx.Response(
-                    200, content=self.z, headers={"content-type": "application/zip"}
-                )
-            return httpx.Response(404)
-
-    set_gen_transport(httpx.MockTransport(GenStub(manifest, zip_bytes).handle))
-    r = client.post("/generic/update", json={"server_url": "http://pack.stub", "token": "t"})
+    r = client.post(
+        "/generic/install",
+        json={
+            "pack_path": str(out / "pack.zip"),
+            "version": manifest["version"],
+            "expected_sha256": manifest["sha256"],
+        },
+    )
     assert r.status_code == 200, r.text
-    set_gen_transport(None)
     return manifest
 
 

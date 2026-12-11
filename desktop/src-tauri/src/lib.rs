@@ -212,7 +212,7 @@ fn pick_free_port() -> Result<u16, String> {
     Ok(port)
 }
 
-/// 引擎子进程工作目录：MVP 开发形态=仓库根（CARGO_MANIFEST_DIR 上两级）。
+/// 引擎子进程工作目录：开发模式下返回项目根目录（CARGO_MANIFEST_DIR 上两级）。
 #[tauri::command]
 fn engine_cwd() -> Result<String, String> {
     let manifest = env!("CARGO_MANIFEST_DIR");
@@ -244,7 +244,7 @@ fn write_state(content: String) -> Result<(), String> {
     fs::write(path, content).map_err(|e| e.to_string())
 }
 
-/// 读取本地文件二进制字节数组（用于跨网向云端引擎上传资料）
+/// 读取本地工程底稿二进制字节数组（供前端读取并导入本地计算引擎）
 #[tauri::command]
 fn read_file_binary(path: String) -> Result<Vec<u8>, String> {
     fs::read(&path).map_err(|e| e.to_string())

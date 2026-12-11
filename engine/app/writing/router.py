@@ -542,7 +542,7 @@ def _stream_chapter(writer, llm, req, chapter_title,
                     chapter_budget, is_summary, topic):
     """SSE 生成器：阶段事件 + 思考事件 + 透传 LLM chunks + 最终生成附带URL的参考资料段。"""
     def _inner():
-        yield _sse_stage("rag", "🔍 正在三源检索：工程底稿库 + 行业规程库 + 百度免 Key 外部联网 RAG...")
+        yield _sse_stage("rag", "🔍 正在三源检索：工程底稿库 + 行业规程库 + 权威公开政策检索...")
 
         rep_name = getattr(req, "report_name", "") or req.project
         rag_context = query_rag(
@@ -805,14 +805,17 @@ class OpenUrlRequest(BaseModel):
 
 @router.post("/writing/open-url")
 def open_url_endpoint(req: OpenUrlRequest):
-    """在系统默认浏览器中打开外部 URL。"""
+    """在系统默认浏览器中打开外部 HTTP/HTTPS 参考链接（严格校验协议前缀防伪协议注入）。"""
+    from urllib.parse import urlparse
     import webbrowser
+
     u = (req.url or "").strip()
-    if u and u.startswith("http"):
+    parsed = urlparse(u)
+    if u and parsed.scheme in ("http", "https") and parsed.netloc:
         try:
             webbrowser.open(u)
             return {"ok": True, "url": u}
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"打开网页失败: {e}")
-    return {"ok": False, "detail": "非法的 URL"}
+    return {"ok": False, "detail": "非法的 URL（仅允许 http/https 协议）"}
 

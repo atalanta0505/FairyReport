@@ -37,7 +37,7 @@ export async function pickFreePort(): Promise<number> {
   return invoke<number>("pick_free_port");
 }
 
-/** 引擎子进程工作目录（默认：Rust 命令 engine_cwd，MVP 开发形态=仓库根）。 */
+/** 引擎子进程工作目录（默认：Rust 命令 engine_cwd，开发模式对应项目根目录）。 */
 export async function engineCwd(): Promise<string> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<string>("engine_cwd");

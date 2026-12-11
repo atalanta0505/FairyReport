@@ -1,5 +1,5 @@
 """
-三源 RAG 检索 — 项目库（materials vectorstore）+ 行业标准规程库（generic collection）+ 百度免 Key 外部联网 RAG（web_search）。
+三源知识检索 — 项目底稿库（materials vectorstore）+ 行业标准规程库（generic collection）+ 权威公开政策检索（web_search）。
 
 三类规范引用格式：
 1. 项目底稿资料 → 【源:filename】: doc

@@ -1,7 +1,7 @@
 """
-资料分块 — 移植自根目录 pipeline.py（含 FRL-003 式边界保护）。
+建设工程前期咨询智能分析与报告编制系统 — 工程底稿文本与表格重叠分块处理器。
 
-按 Markdown 标题边界分段，再按固定大小重叠分块。
+优先按 Markdown 标题边界分段，再按固定窗口与重叠步长切分并执行前进边界保护。
 """
 import re
 
@@ -84,7 +84,7 @@ def _chunk_segment(
 
     安全：overlap 被钳制以保证前进。
     """
-    # FRL-003：校验并钳制参数，防止死循环
+    # 校验并钳制窗口与重叠参数，防止非法参数导致步长停滞
     if size <= 0:
         raise ValueError(f"chunk size must be > 0, got {size}")
     if overlap < 0:
@@ -106,7 +106,7 @@ def _chunk_segment(
             end = start + last_nl + 1
 
         chunks.append(_mk_chunk(text[start:end], source_name, doc_id, source_id))
-        # FRL-003：确保前进
+        # 确保游标严格单调递增前进
         next_start = end - overlap
         if next_start <= start:
             next_start = start + 1

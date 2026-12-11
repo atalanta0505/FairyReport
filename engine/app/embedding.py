@@ -1,5 +1,5 @@
 """
-FairyReport 本地引擎 — 嵌入封装（可注入/可打桩/受限环境无损降级）。
+建设工程前期咨询智能分析与报告编制系统 — 本地嵌入封装（可注入/可打桩/受限环境无损降级）。
 
 默认实现走 fastembed（sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2，dim=384）。
 当目标 Windows 终端存在旧版 VC++ 运行库抢占、终端杀软拦截临时扩展或老旧 CPU/云桌面缺少 AVX2 指令集

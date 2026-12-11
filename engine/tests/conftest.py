@@ -46,10 +46,6 @@ def client(tmp_path):
     # 清向量库缓存 + 释放上一用例可能的 sqlite 锁
     ProjectVectorStore._cache.clear()
     GenericStore.close()
-    # 重置通用知识 HTTP 传输层（避免泄漏 MockTransport）
-    from engine.app.generic.store import set_transport
-
-    set_transport(None)
     set_llm_transport(None)
     gc.collect()
 
@@ -59,7 +55,6 @@ def client(tmp_path):
     # 用例后再次清理缓存
     ProjectVectorStore._cache.clear()
     GenericStore.close()
-    set_transport(None)
     set_llm_transport(None)
     gc.collect()
 

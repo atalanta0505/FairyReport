@@ -191,11 +191,15 @@ describe("engineApi 基础接口", () => {
     expect(status.version).toBe("v1.0");
   });
 
-  it("updateGenericKnowledge: 更新通用知识包", async () => {
+  it("installGenericKnowledge: 离线导入本地通用知识包", async () => {
     mockFetch.mockResolvedValue(
       jsonResponse({ status: "installed", version: "v1.1" }),
     );
-    const r = await engineApi.updateGenericKnowledge(BASE_URL, "http://cloud.test", "tok-abc");
+    const r = await engineApi.installGenericKnowledge(
+      BASE_URL,
+      "D:\\packs\\standards_v1.1.zip",
+      "v1.1",
+    );
     expect(r.status).toBe("installed");
     expect(r.version).toBe("v1.1");
   });
@@ -525,7 +529,7 @@ describe("Pinia useProjectStore", () => {
     );
   });
 
-  it("checkGenericStatus & updateGeneric: 通用知识包检测与更新", async () => {
+  it("checkGenericStatus & installGeneric: 本地离线通用知识包状态检测与安装", async () => {
     const store = useProjectStore();
 
     mockFetch.mockImplementation(async (url, opts) => {
@@ -534,7 +538,7 @@ describe("Pinia useProjectStore", () => {
       if (u.endsWith("/generic/status") && method === "GET") {
         return jsonResponse({ installed: false });
       }
-      if (u.endsWith("/generic/update") && method === "POST") {
+      if (u.endsWith("/generic/install") && method === "POST") {
         return jsonResponse({ status: "installed", version: "v2.0" });
       }
       return jsonResponse({});
@@ -544,21 +548,20 @@ describe("Pinia useProjectStore", () => {
     expect(status1.installed).toBe(false);
     expect(store.genericStatus?.installed).toBe(false);
 
-    // 更新 generic 状态 mock 为 installed
     mockFetch.mockImplementation(async (url, opts) => {
       const u = String(url);
       const method = opts?.method || "GET";
       if (u.endsWith("/generic/status") && method === "GET") {
         return jsonResponse({ installed: true, version: "v2.0" });
       }
-      if (u.endsWith("/generic/update") && method === "POST") {
+      if (u.endsWith("/generic/install") && method === "POST") {
         return jsonResponse({ status: "installed", version: "v2.0" });
       }
       return jsonResponse({});
     });
 
-    const updateRes = await store.updateGeneric(BASE_URL, "http://server.test", "tok-xyz");
-    expect(updateRes.version).toBe("v2.0");
+    const installRes = await store.installGeneric(BASE_URL, "D:\\packs\\standards_v2.zip", "v2.0");
+    expect(installRes.version).toBe("v2.0");
     expect(store.genericStatus?.installed).toBe(true);
   });
 

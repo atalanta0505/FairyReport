@@ -55,7 +55,7 @@ def _templates_dir() -> Path:
     if builtin is not None:
         return builtin
 
-    raise TemplatesNotInstalled("内置工程报告模板库未就绪，请检查本地 templates 资源目录")
+    raise TemplatesNotInstalled("本地内置工程报告模板库未安装，请检查 templates 资源目录")
 
 
 # ── 模板缓存（按版本隔离，版本变化失效）──

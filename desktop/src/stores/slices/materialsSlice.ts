@@ -174,16 +174,22 @@ export function createMaterialsSlice(state: ProjectStoreState) {
     }
   }
 
-  async function updateGeneric(
+  async function installGeneric(
     baseUrl: string,
-    serverUrl: string,
-    token: string,
+    packPath: string,
+    version: string,
+    expectedSha256?: string,
   ): Promise<GenericUpdateResult> {
     if (!baseUrl) throw new Error("引擎未就绪");
     updatingGeneric.value = true;
     error.value = null;
     try {
-      const res = await engineApi.updateGenericKnowledge(baseUrl, serverUrl, token);
+      const res = await engineApi.installGenericKnowledge(
+        baseUrl,
+        packPath,
+        version,
+        expectedSha256,
+      );
       await checkGenericStatus(baseUrl);
       return res;
     } catch (e) {
@@ -202,6 +208,6 @@ export function createMaterialsSlice(state: ProjectStoreState) {
     scanMaterials,
     openProjectDir,
     checkGenericStatus,
-    updateGeneric,
+    installGeneric,
   };
 }

@@ -230,15 +230,20 @@ export async function getGenericStatus(baseUrl: string): Promise<GenericStatus> 
   return request<GenericStatus>(baseUrl, "/generic/status", { method: "GET" });
 }
 
-/** 下载并安装通用知识包 */
-export async function updateGenericKnowledge(
+/** 从本机磁盘离线安装行业标准通用知识包（SHA-256 完整性校验） */
+export async function installGenericKnowledge(
   baseUrl: string,
-  serverUrl: string,
-  token: string,
+  packPath: string,
+  version: string,
+  expectedSha256?: string,
 ): Promise<GenericUpdateResult> {
-  return request<GenericUpdateResult>(baseUrl, "/generic/update", {
+  return request<GenericUpdateResult>(baseUrl, "/generic/install", {
     method: "POST",
-    body: JSON.stringify({ server_url: serverUrl, token }),
+    body: JSON.stringify({
+      pack_path: packPath,
+      version,
+      expected_sha256: expectedSha256 ?? null,
+    }),
   });
 }
 

@@ -1,9 +1,9 @@
 /**
  * 状态持久化 — 配置存到 %LOCALAPPDATA%/EngConsultSystem/desktop-state.json。
  *
- * 文件 ACL 限当前用户：由 Rust 命令 write_state 在用户私有目录（LOCALAPPDATA，
- * 默认仅当前用户可访问）写入；密钥明文为 MVP 已知风险（发布前 keychain 加固）。
- * 浏览器开发形态（无 Tauri 运行时）降级到 localStorage，便于 UI 开发。
+ * 文件访问控制限当前操作系统登录用户：由 Rust 命令 write_state 在用户私有目录
+ * （LOCALAPPDATA，默认仅当前登录用户可读写）落盘保存；
+ * 浏览器开发预览形态（无 Tauri 运行时）自动回退至本地 localStorage。
  */
 import { invoke } from "@tauri-apps/api/core";
 
@@ -14,7 +14,7 @@ export interface PersistedState {
   llmModel?: string;
 }
 
-const STORAGE_KEY = "frl-desktop-state";
+const STORAGE_KEY = "engconsult-desktop-state";
 const DEFAULT_STATE: PersistedState = {};
 
 let _cache: PersistedState | null = null;
