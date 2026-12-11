@@ -180,7 +180,7 @@ export async function ingestMaterials(
   });
 }
 
-/** 跨网上传资料文件（Base64 编码，适配云端远程模式） */
+/** 通过 Base64 文件流将工程底稿导入本地项目目录 */
 export async function uploadMaterials(
   baseUrl: string,
   projectName: string,
@@ -1050,7 +1050,7 @@ export async function exportMd(
   );
 }
 
-/** 获取跨网导出成果下载链接（用于远程浏览器/客户端一键保存成果） */
+/** 获取本地已导出报告成果文件的流式下载链接 */
 export function getExportDownloadUrl(baseUrl: string, filenameOrPath: string): string {
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const cleanFname = filenameOrPath.replace(/^.*[\\\/]/, "");

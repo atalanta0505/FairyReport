@@ -368,7 +368,7 @@ async function handleOpenWebUrl(url?: string) {
   }
 }
 
-// ── 下载成果文件至本地电脑（远程云端引擎模式） ──
+// ── 通过文件流保存导出的报告成果文件至本地目录 ──
 async function handleDownloadExport(filePath?: string) {
   if (!engine.baseUrl || !filePath) return;
   const downloadUrl = engineApi.getExportDownloadUrl(engine.baseUrl, filePath);

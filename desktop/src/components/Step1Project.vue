@@ -247,7 +247,7 @@ async function handleDrop(e: DragEvent) {
     }
   }
 
-  // 纯浏览器环境或无本地绝对路径时：直接以 File 流读取 Base64 上传至云端
+  // 无本地绝对路径时：以 File 流读取 Base64 传入本地计算引擎落盘入库
   await doUploadBrowserFiles(files);
 }
 

@@ -245,7 +245,7 @@ def upload_materials(
     body: FileUploadBatchRequest,
     session: Session = Depends(db_module.get_db),
 ):
-    """跨网上传资料文件并自动分块向量化入库（适配云端远程模式）。"""
+    """通过文件流导入工程底稿至本地项目目录并自动分块入库（适配拖拽或文件选择器上传）。"""
     proj = _get_project(session, name)
     files_dir = settings.files_dir(name)
     files_dir.mkdir(parents=True, exist_ok=True)

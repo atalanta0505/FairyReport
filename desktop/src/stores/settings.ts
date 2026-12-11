@@ -253,7 +253,7 @@ export const useSettingsStore = defineStore("settings", () => {
 
   /**
    * 发起极轻量级真实对话与可用额度连通探针（提前拦截 402 余额不足 / 401 密钥失效 / 404 模型不存在）。
-   * 若本地或云端引擎已就绪则优先走引擎 `/writing/test-llm`（与正式写作链路 100% 同构），否则回退直连探测。
+   * 若本地计算引擎已就绪则优先走引擎 `/writing/test-llm`（与正式写作链路 100% 同构），否则回退直连探测。
    */
   async function testLlmConnection(
     activeEngineBaseUrl?: string,

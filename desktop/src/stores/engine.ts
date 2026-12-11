@@ -33,7 +33,7 @@ export const useEngineStore = defineStore("engine", () => {
       }
     }
 
-    // 1. 若已配置云端引擎地址，优先直连云端，跳过本地 Python 启动
+    // 1. 若显式配置了自定义引擎端点地址，直接连接该服务端点
     if (settings.engineUrl && settings.engineUrl.trim()) {
       status.value = "starting";
       const remote = settings.engineUrl.trim().replace(/\/+$/, "");
@@ -51,7 +51,7 @@ export const useEngineStore = defineStore("engine", () => {
       }
     }
 
-    // 2. 未配置云端引擎时，启动本地 Python 引擎
+    // 2. 默认模式：探测或启动本机 127.0.0.1 Python 计算引擎
     if (handle) return;
     status.value = "starting";
     try {

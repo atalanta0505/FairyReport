@@ -163,7 +163,7 @@ function goToStep(stepNum: number) {
         >
           {{
             engine.status === "healthy"
-              ? (engine.isRemote ? "远程就绪" : "引擎就绪")
+              ? (engine.isRemote ? "服务就绪" : "引擎就绪")
               : engine.status === "starting"
               ? "启动中…"
               : engine.status === "error"

@@ -84,7 +84,7 @@ function defaultFetcher(input: string | URL | Request, init?: RequestInit): Prom
   return window.fetch(input as any, init);
 }
 
-/** 轮询 /health 直到 ok 或超时（本地引擎走 Rust 原生 TCP 探针，云端走 plugin-http）。 */
+/** 轮询 /health 直到 ok 或超时（桌面端优先走原生 TCP 探针，回退 HTTP 探测）。 */
 export async function pollHealth(
   baseUrl: string,
   deps?: Partial<EngineDeps>,

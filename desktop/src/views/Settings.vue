@@ -83,9 +83,9 @@ async function onTestEngine() {
   }
   try {
     await engine.connectRemote(settings.engineUrl);
-    engineTestResult.value = "✅ 云端引擎连接成功！服务正常就绪。";
+    engineTestResult.value = "✅ 自定义引擎端点连接成功！服务正常就绪。";
   } catch {
-    engineTestResult.value = "❌ 连接失败：请检查云服务器 IP、端口 8000 与防火墙放行状态。";
+    engineTestResult.value = "❌ 连接失败：请检查本机或内网引擎地址、端口与防火墙放行状态。";
   } finally {
     testingEngine.value = false;
   }

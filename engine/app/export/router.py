@@ -159,7 +159,7 @@ def export_md(req: ExportMdRequest):
 
 @router.get("/download/{filename}")
 def download_export(filename: str):
-    """跨网下载导出的成果文件（docx/md）。"""
+    """读取并返回本地已导出的报告成果文件流（docx/md）。"""
     cleaned = os.path.basename(filename.strip())
     fpath = os.path.join(_exports_dir(), cleaned)
     if not os.path.isfile(fpath):
