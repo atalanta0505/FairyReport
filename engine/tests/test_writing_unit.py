@@ -107,11 +107,9 @@ def test_pure_chinese_reasoning_constraint_in_prompts():
         FAST_REVIEW_SYSTEM_PROMPT,
         FULL_EXPERT_REVIEW_SYSTEM_PROMPT,
         NUMERICAL_REVIEW_SYSTEM_PROMPT,
-        ORDER_SYSTEM_PROMPT,
         REASONING_CHINESE_DEFENSE_PROMPT,
         TECH_REVIEW_SYSTEM_PROMPT,
         _BASE_WRITING_PROMPT,
-        _HINT_SYSTEM_PROMPT,
         _MODIFY_SYSTEM_PROMPT,
         _OUTLINE_BASE_PROMPT,
     )
@@ -123,12 +121,10 @@ def test_pure_chinese_reasoning_constraint_in_prompts():
     assert "绝对禁止夹杂任何英文思考句子、英文短语或英文分析单词" in REASONING_CHINESE_DEFENSE_PROMPT
     assert "'Okay', 'Let me', 'First', 'Next', 'I should', 'We need to'" in REASONING_CHINESE_DEFENSE_PROMPT
 
-    # 2. 验证全部 10 个系统提示词资产均包含最高优先级纯中文绝对纯化防线
+    # 2. 验证全部 8 个在用系统提示词资产均包含最高优先级纯中文绝对纯化防线
     all_system_prompts = [
         _BASE_WRITING_PROMPT,
         _OUTLINE_BASE_PROMPT,
-        ORDER_SYSTEM_PROMPT,
-        _HINT_SYSTEM_PROMPT,
         _MODIFY_SYSTEM_PROMPT.format(word_constraint="保持原文规模"),
         FAST_REVIEW_SYSTEM_PROMPT,
         FULL_EXPERT_REVIEW_SYSTEM_PROMPT,
@@ -139,16 +135,19 @@ def test_pure_chinese_reasoning_constraint_in_prompts():
     for prompt_text in all_system_prompts:
         assert REASONING_CHINESE_DEFENSE_PROMPT in prompt_text
 
-    # 3. 验证纯中文防御常量可正常拼入大纲排序 Prompt 模板（注：未实际调用 OutlineGenerator 方法）
-    outline_gen = OutlineGenerator(llm=None, report_type="可行性研究报告")
-    order_prompt = (
-        f"已生成以下大纲：\n\n# 第一章 概述\n\n"
-        f"请按从上到下的顺序为每个「第X章」编号（1,2,3...），"
-        f"然后建议一个最优写作顺序。\n"
-        f"只返回逗号分隔的数字序列，如 2,3,4,1,5\n\n"
-        f"{REASONING_CHINESE_DEFENSE_PROMPT}"
-    )
-    assert REASONING_CHINESE_DEFENSE_PROMPT in order_prompt
+    # 3. 真实调用 OutlineGenerator.generate 验证用户 Prompt 与系统 Prompt 均注入纯中文防线
+    captured_outline = []
+
+    class _SpyOutlineLLM:
+        def chat(self, prompt, system_prompt="", temperature=0.2):
+            captured_outline.append((prompt, system_prompt))
+            return "# 第一章 概述\n\n## 1.1 项目背景"
+
+    outline_gen = OutlineGenerator(llm=_SpyOutlineLLM(), report_type="未知自定义报告")
+    outline_gen.generate(report_name="测试项目", context="背景摘要")
+    assert len(captured_outline) == 1
+    assert REASONING_CHINESE_DEFENSE_PROMPT in captured_outline[0][0]
+    assert REASONING_CHINESE_DEFENSE_PROMPT in captured_outline[0][1]
 
     # 4. 验证 ChapterWriter 编写、修订、审阅等用户 Prompt 注入
     writer = ChapterWriter(llm=None, report_type="可行性研究报告")

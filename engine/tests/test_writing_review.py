@@ -312,8 +312,8 @@ def test_api_review_and_revise_endpoints():
 
     client = TestClient(app)
 
-    # 1. POST /writing/review with mode="fast"
-    resp = client.post("/writing/review", json={
+    # 1. POST /writing/review_stream with mode="fast"
+    resp = client.post("/writing/review_stream", json={
         "chapter_text": "# 第四章 技术方案\n技术参数详细内容...",
         "chapter_title": "第四章 技术方案",
         "report_type": "可行性研究报告",
@@ -321,15 +321,20 @@ def test_api_review_and_revise_endpoints():
         "llm_config": LLM_CONFIG,
     })
     assert resp.status_code == 200, resp.text
-    data = resp.json()
+    done_ev = [
+        json.loads(line[6:])
+        for line in resp.text.splitlines()
+        if line.startswith("data: ") and line[6:] != "[DONE]"
+    ]
+    data = next(e for e in done_ev if e.get("type") == "done")
     assert "raw" in data
     assert data["review"]["status"] == "通过"
     assert data["review"]["score"] == 95
     assert len(data["review"]["numerical_checks"]) == 1
 
-    # 2. POST /writing/revise
+    # 2. POST /writing/revise_stream
     _set_stub_llm("# 第四章 技术方案\n经 AI 修订后的正文。")
-    resp_rev = client.post("/writing/revise", json={
+    resp_rev = client.post("/writing/revise_stream", json={
         "chapter_text": "# 第四章 技术方案\n原文...",
         "instruction": "请精炼表达",
         "chapter_title": "第四章 技术方案",
@@ -338,7 +343,12 @@ def test_api_review_and_revise_endpoints():
         "llm_config": LLM_CONFIG,
     })
     assert resp_rev.status_code == 200, resp_rev.text
-    assert "经 AI 修订后的正文" in resp_rev.json()["revised_text"]
+    rev_done = next(
+        json.loads(line[6:])
+        for line in resp_rev.text.splitlines()
+        if line.startswith("data: ") and line[6:] != "[DONE]" and json.loads(line[6:]).get("type") == "done"
+    )
+    assert "经 AI 修订后的正文" in rev_done["revised_text"]
 
 
 def test_api_review_stream():
@@ -388,7 +398,7 @@ def test_api_review_stream():
     assert done_ev[0]["review"]["score"] == 96
 
 
-def test_api_project_reviews_persistence(tmp_path, monkeypatch):
+def test_api_project_reviews_persistence():
     client = TestClient(app)
     proj_name = "test_review_persist_proj"
 

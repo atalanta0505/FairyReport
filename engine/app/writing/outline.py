@@ -7,9 +7,7 @@ import re
 
 from . import templates_loader as tmpl
 from .prompts import (
-    ORDER_SYSTEM_PROMPT,
     REASONING_CHINESE_DEFENSE_PROMPT,
-    TEMPERATURE_ORDER,
     TEMPERATURE_OUTLINE,
     _OUTLINE_BASE_PROMPT,
 )
@@ -119,15 +117,6 @@ class OutlineGenerator:
         self.report_type = report_type
         self.total_words = total_words
 
-    def _stream_text(self, text: str, callback=None) -> str:
-        import time
-        for i in range(0, len(text), 10):
-            chunk = text[i:i + 10]
-            if callback:
-                callback(chunk)
-            time.sleep(0.005)
-        return text
-
     def generate(self, report_name: str = "", context: str = "") -> str:
         # 法定规程类报告（如可研、建议书等）：优先用模板预定义 outline_md，跳过 LLM 保证法定结构 100% 严谨
         if self.report_type not in DYNAMIC_OPINION_REPORT_TYPES:
@@ -175,143 +164,6 @@ class OutlineGenerator:
             f"{REASONING_CHINESE_DEFENSE_PROMPT}"
         )
         return self.llm.chat(prompt, system_prompt=system, temperature=TEMPERATURE_OUTLINE)
-
-    def generate_stream(self, report_name: str = "", context: str = "", callback=None) -> str:
-        """流式大纲生成。callback(chunk_text) 每块回调。"""
-        if self.report_type not in DYNAMIC_OPINION_REPORT_TYPES:
-            template_outline = tmpl.get_template_outline_md(self.report_type)
-            if template_outline:
-                return self._stream_text(template_outline, callback)
-
-        if self.report_type in DYNAMIC_OPINION_REPORT_TYPES:
-            if not self.llm:
-                fallback_text = tmpl.get_template_outline_md(self.report_type) or ""
-                return self._stream_text(fallback_text, callback)
-
-            system = _build_outline_system_prompt(self.report_type, self.total_words)
-            prompt = (
-                f"请为以下智库专报项目生成详细的大纲：\n\n"
-                f"**项目名称**：{report_name}\n\n"
-            )
-            if context and "无相关参考资料" not in context:
-                prompt += f"**参考资料摘要**：\n{context}\n\n"
-            prompt += (
-                f"请严格按照 5 章标准框架输出 Markdown 大纲（一级标题使用 #，二级小节使用 ##）：\n\n"
-                f"{REASONING_CHINESE_DEFENSE_PROMPT}"
-            )
-            try:
-                messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-                return self.llm.chat_stream(messages, temperature=TEMPERATURE_OUTLINE, callback=callback)
-            except Exception:
-                fallback_text = tmpl.get_template_outline_md(self.report_type) or ""
-                return self._stream_text(fallback_text, callback)
-
-        system = _build_outline_system_prompt(self.report_type, self.total_words)
-        report_label = f" [{self.report_type}]" if self.report_type else ""
-        prompt = (
-            f"请为以下项目生成详细的报告大纲{report_label}：\n\n"
-            f"**项目名称**：{report_name}\n\n"
-            f"**参考资料摘要**：\n{context}\n\n"
-            f"请生成详细的 Markdown 大纲（使用 # 到 ##### 的标题层级）：\n\n"
-            f"{REASONING_CHINESE_DEFENSE_PROMPT}"
-        )
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        return self.llm.chat_stream(messages, temperature=TEMPERATURE_OUTLINE, callback=callback)
-
-    def suggest_order(self, outline_md: str) -> tuple:
-        """返回 (order_list, reason_str) — order_list 如 [2,3,4,1,5]。"""
-        prompt = (
-            f"已生成以下大纲：\n\n{outline_md}\n\n"
-            f"请按从上到下的顺序为每个「第X章」编号（1,2,3...），"
-            f"然后建议一个最优写作顺序。\n"
-            f"只返回逗号分隔的数字序列，如 2,3,4,1,5\n\n"
-            f"{REASONING_CHINESE_DEFENSE_PROMPT}"
-        )
-        raw = self.llm.chat(prompt, system_prompt=ORDER_SYSTEM_PROMPT, temperature=TEMPERATURE_ORDER).strip()
-
-        order_line = ""
-        reason_line = ""
-        for line in raw.split("\n"):
-            line_stripped = line.strip()
-            if line_stripped.upper().startswith("ORDER"):
-                order_line = line_stripped
-            elif line_stripped.upper().startswith("REASON"):
-                reason_line = line_stripped
-            elif re.match(r'^[\d,\s]+$', line_stripped) and not order_line:
-                order_line = line_stripped
-
-        if not order_line:
-            order_line = raw
-
-        numbers = re.findall(r'\d+', order_line)
-        order = [int(n) for n in numbers] if numbers else []
-
-        if ":" in reason_line:
-            reason = reason_line.split(":", 1)[1].strip()
-        else:
-            reason = ""
-
-        return order, reason
-
-    @staticmethod
-    def build_outline_json(outline_md: str, writing_order: list,
-                           writing_order_reason: str = "",
-                           chapter_titles: dict = None,
-                           report_type: str = "") -> dict:
-        """从大纲 MD + 写作顺序构建 outline.json 结构。"""
-        if chapter_titles is None:
-            chapter_titles = _extract_chapter_titles(outline_md)
-
-        order_map = {}
-        for rank_i, num in enumerate(writing_order):
-            order_map[num] = rank_i + 1
-
-        chapters = []
-        for seq in sorted(chapter_titles.keys(), key=lambda x: int(x)):
-            chapters.append({
-                "chapter_seq": seq,
-                "title": chapter_titles[seq],
-                "writing_hint": "",
-                "writing_order": order_map.get(seq, 0),
-                "word_budget": tmpl.get_chapter_word_budget(report_type, seq) if report_type else 0,
-                "notes": "",
-            })
-
-        return {
-            "report_name": "",
-            "report_type": "",
-            "chapters": chapters,
-            "writing_order": writing_order,
-            "writing_order_reason": writing_order_reason,
-            "current_order_idx": 0,
-        }
-
-    @staticmethod
-    def update_outline_json_hint(outline_json: dict, chapter_seq: int, hint: str):
-        if not outline_json or "chapters" not in outline_json:
-            return
-        for ch in outline_json["chapters"]:
-            if ch.get("chapter_seq") == chapter_seq:
-                ch["writing_hint"] = hint
-                break
-
-    @staticmethod
-    def get_hint(outline_json: dict, chapter_seq: int) -> str:
-        if not outline_json or "chapters" not in outline_json:
-            return ""
-        for ch in outline_json["chapters"]:
-            if ch.get("chapter_seq") == chapter_seq:
-                return ch.get("writing_hint", "")
-        return ""
-
-    @staticmethod
-    def update_outline_json_title(outline_json: dict, chapter_seq: int, new_title: str):
-        if not outline_json or "chapters" not in outline_json:
-            return
-        for ch in outline_json["chapters"]:
-            if ch.get("chapter_seq") == chapter_seq:
-                ch["title"] = new_title
-                break
 
 
 _H2_CHAPTER_FALLBACK_RE = re.compile(

@@ -29,7 +29,7 @@ def test_deterministic_stub_embedder():
     assert len(res[1]) == 384
 
 
-def test_fastembed_embedder_uses_local_repo_model(tmp_path):
+def test_fastembed_embedder_uses_local_repo_model():
     embedder = FastEmbedEmbedder()
     assert embedder.dim == 384
 

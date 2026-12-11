@@ -22,7 +22,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 _NAME_RE = re.compile(r"^[^/\\:*?\"<>|\s]+$")
 
 
-def _get_project(session: Session, name: str) -> models.Project:
+def get_project_or_404(session: Session, name: str) -> models.Project:
     proj = session.execute(
         select(models.Project).where(models.Project.name == name)
     ).scalars().first()
@@ -50,10 +50,8 @@ class ProjectOut(BaseModel):
     name: str
     created_at: str
 
-    model_config = {"from_attributes": True}
-
     @classmethod
-    def from_orm(cls, p: "models.Project") -> "ProjectOut":
+    def from_model(cls, p: "models.Project") -> "ProjectOut":
         return cls(id=p.id, name=p.name, created_at=p.created_at.isoformat())
 
 
@@ -78,19 +76,19 @@ def create_project(body: ProjectCreate, session: Session = Depends(db_module.get
     settings.files_dir(body.name).mkdir(parents=True, exist_ok=True)
     settings.vector_dir(body.name).mkdir(parents=True, exist_ok=True)
 
-    return ProjectOut.from_orm(proj)
+    return ProjectOut.from_model(proj)
 
 
 @router.get("", response_model=list[ProjectOut])
 def list_projects(session: Session = Depends(db_module.get_db)):
     rows = session.execute(select(models.Project).order_by(models.Project.id)).scalars().all()
-    return [ProjectOut.from_orm(r) for r in rows]
+    return [ProjectOut.from_model(r) for r in rows]
 
 
 @router.post("/{name}/open-folder")
 def open_project_folder(name: str, session: Session = Depends(db_module.get_db)):
     """在系统资源管理器中打开项目 files 目录。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
     fdir = settings.files_dir(proj.name)
     fdir.mkdir(parents=True, exist_ok=True)
     fpath = str(fdir.resolve())
@@ -111,7 +109,7 @@ def open_project_folder(name: str, session: Session = Depends(db_module.get_db))
 @router.delete("/{name}", status_code=204)
 def delete_project(name: str, session: Session = Depends(db_module.get_db)):
     """删除项目（连同 files 与 vector 目录）。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
 
     # 显式清理 materials 表中的资料记录（双保险）
     session.execute(delete(models.Material).where(models.Material.project_id == proj.id))

@@ -227,8 +227,8 @@ def test_chapter_504_timeout(client, installed_pack):
     assert "error" in resp.text  # error event
 
 
-# ── review ──
-def test_review_parse(client, installed_pack):
+# ── review_stream ──
+def test_review_stream_parse(client, installed_pack):
     # 使用解析器期望的冒号格式
     raw = (
         "校核结果：需补充\n\n原因：缺指标\n\n"
@@ -236,36 +236,32 @@ def test_review_parse(client, installed_pack):
         "资料清单：\n- 项目规模：1000吨\n"
     )
     _set_llm(LLMStub(content=raw))
-    resp = client.post("/writing/review", json={
+    resp = client.post("/writing/review_stream", json={
         "chapter_text": "某章正文", "report_type": "可行性研究报告",
         "chapter_title": "第五章 项目建设方案", "llm_config": LLM_CONFIG,
     })
     assert resp.status_code == 200, resp.text
-    review = resp.json()["review"]
-    assert review["status"] == "需补充"
-    assert len(review["data_gap_checklist"]) == 1
+    done_events = [
+        json.loads(line[6:])
+        for line in resp.text.splitlines()
+        if line.startswith("data: ") and line[6:] != "[DONE]"
+    ]
+    done = next(e for e in done_events if e.get("type") == "done")
+    assert done["review"]["status"] == "需补充"
+    assert len(done["review"]["data_gap_checklist"]) == 1
 
 
-def test_review_504_timeout(client, installed_pack):
+def test_revise_paragraph_504_timeout(client):
     _set_llm(LLMStub(timeout=True))
-    resp = client.post("/writing/review", json={
-        "chapter_text": "x", "report_type": "可行性研究报告",
-        "chapter_title": "第一章", "llm_config": LLM_CONFIG,
+    resp = client.post("/writing/revise-paragraph", json={
+        "paragraph_text": "x", "instruction": "补指标",
+        "report_type": "可行性研究报告", "chapter_title": "第一章",
+        "llm_config": LLM_CONFIG,
     })
     assert resp.status_code == 504
 
 
 # ── revise ──
-def test_revise_returns_text(client):
-    _set_llm(LLMStub(content="修订后完整章节"))
-    resp = client.post("/writing/revise", json={
-        "chapter_text": "原文章节", "instruction": "补充数据",
-        "llm_config": LLM_CONFIG,
-    })
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["revised_text"] == "修订后完整章节"
-
-
 def test_revise_stream_returns_sse_events(client):
     _set_llm(LLMStub(content="流式修订后完整章节"))
     resp = client.post("/writing/revise_stream", json={
@@ -290,29 +286,12 @@ def test_revise_paragraph_endpoint(client):
     assert resp.json()["revised_paragraph"] == "修订后单一精准段落"
 
 
-# ── hints ──
-def test_hints_save_and_get(client):
-    resp = client.post("/writing/hints", json={
-        "project": "hp", "ch_seq": 1, "hint": "本章提示内容",
-    })
-    assert resp.status_code == 200
-    resp = client.get("/writing/hints/hp/1")
-    assert resp.status_code == 200
-    assert resp.json()["hint"] == "本章提示内容"
-
-
-def test_hints_get_empty_when_missing(client):
-    resp = client.get("/writing/hints/none/9")
-    assert resp.status_code == 200
-    assert resp.json()["hint"] == ""
-
-
 # ── 请求头校验：LLM 请求使用标准 Bearer Authorization 头（日志脱敏见 test_mask_key）──
 def test_key_not_leaked_in_request_headers(client):
     """key 不落盘不泄露：LLM 请求 Authorization 为标准 Bearer 头（日志脱敏用例见 test_mask_key）。"""
     stub = _set_llm(LLMStub(content="修订文本"))
-    client.post("/writing/revise", json={
-        "chapter_text": "原文", "instruction": "改", "llm_config": LLM_CONFIG,
+    client.post("/writing/revise-paragraph", json={
+        "paragraph_text": "原文", "instruction": "改", "llm_config": LLM_CONFIG,
     })
     assert len(stub.requests) == 1
     auth = stub.requests[0].headers["authorization"]

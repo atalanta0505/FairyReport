@@ -127,13 +127,6 @@ def get_chapter_word_limit(report_type: str) -> int:
     return 0
 
 
-def get_summary_chapter_limit(report_type: str) -> int:
-    tmpl = load_template(report_type)
-    if tmpl and tmpl.get("summary_chapter_max"):
-        return tmpl["summary_chapter_max"]
-    return 0
-
-
 def is_summary_chapter(report_type: str, chapter_seq: int) -> bool:
     tmpl = load_template(report_type)
     if not tmpl or "chapters" not in tmpl:

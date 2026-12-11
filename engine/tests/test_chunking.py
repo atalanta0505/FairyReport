@@ -15,18 +15,20 @@ def test_chunk_has_source_id():
 
 
 def test_frl003_overlap_clamped_no_infinite_loop():
-    """FRL-003：overlap >= size 时钳制为 size//4，保证 _chunk_segment 前进不死循环。"""
-    text = "段落内容。" * 50  # 足够长
+    """FRL-003：overlap >= size 时钳制为 size//4，保证 _chunk_segment 真实前进不死循环。"""
+    text = "".join(f"第{i:03d}段内容。" for i in range(60))
     # overlap=2000 远大于 size=100，必须被钳制，否则死循环
     chunks = chunking._chunk_segment(text, "x.md", size=100, overlap=2000, source_id="x.md")
     assert len(chunks) > 1
-    # 确认每块非空（累计长度严格递增）
-    starts = []
-    cur = 0
+    # 确认每块在原文中的真实起始偏移严格递增
+    offsets = []
+    search_from = 0
     for ch in chunks:
-        starts.append(cur)
-        cur += len(ch["text"])  # 累计非空块长度（不重复）
-    assert len(set(starts)) == len(starts)  # 无重复位置
+        pos = text.find(ch["text"], search_from)
+        assert pos >= 0, f"块内容未在原文中找到: {ch['text'][:30]}"
+        offsets.append(pos)
+        search_from = pos + 1
+    assert offsets == sorted(offsets) and len(set(offsets)) == len(offsets)
 
 
 def test_frl003_invalid_size_raises():

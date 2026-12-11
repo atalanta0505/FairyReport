@@ -5,8 +5,9 @@ Context Verifier — 报告修改后的上下文与自洽性核验引擎。
 - 上下游章节逻辑呼应与人工修改影响提示
 - 输出结构化核验诊断清单、自洽度得分与改进建议
 """
+from __future__ import annotations
+
 import re
-from typing import Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 
@@ -17,9 +18,9 @@ class ConsistencyItem(BaseModel):
     severity: str = "medium"  # "critical" | "high" | "medium" | "low"
     title: str
     description: str
-    affected_chapters: List[int] = Field(default_factory=list)
+    affected_chapters: list[int] = Field(default_factory=list)
     suggestion: str = ""
-    details: Optional[dict] = None
+    details: dict | None = None
 
 
 class ContextVerifyResponse(BaseModel):
@@ -29,7 +30,7 @@ class ContextVerifyResponse(BaseModel):
     conflicts_count: int
     warnings_count: int
     passed_count: int
-    items: List[ConsistencyItem]
+    items: list[ConsistencyItem]
 
 
 # 核心经济技术指标正则表达式库（支持常见的中文量纲与写法）
@@ -79,7 +80,7 @@ INDICATOR_PATTERNS = [
 ]
 
 
-def _find_context_and_section(content: str, start: int, end: int) -> Tuple[str, str]:
+def _find_context_and_section(content: str, start: int, end: int) -> tuple[str, str]:
     """根据在章节中的位置，查找最近的标题与上下文摘录句子。"""
     before = content[:start]
     headings = re.findall(r'^(#{1,4}\s*.+)$', before, re.M)
@@ -92,7 +93,7 @@ def _find_context_and_section(content: str, start: int, end: int) -> Tuple[str, 
     return section, f"...{snippet}..."
 
 
-def _determine_occ_tag_and_baseline(param_name: str, snippet: str, section: str) -> Tuple[str, bool]:
+def _determine_occ_tag_and_baseline(param_name: str, snippet: str, section: str) -> tuple[str, bool]:
     """判断指标出现的业务上下文属性及是否属于本项目基准方案。"""
     combined = f"{section} {snippet}"
     if param_name == "总投资":
@@ -114,9 +115,9 @@ def _determine_occ_tag_and_baseline(param_name: str, snippet: str, section: str)
     return "正文论述", True
 
 
-def extract_indicators_from_chapters(chapters: Dict[str, str]) -> Dict[str, List[dict]]:
+def extract_indicators_from_chapters(chapters: dict[str, str]) -> dict[str, list[dict]]:
     """从各章节正文中抽取核心量纲指标及对应数值、所在小节与上下文摘要。"""
-    results: Dict[str, List[dict]] = {}
+    results: dict[str, list[dict]] = {}
 
     for ch_key, content in chapters.items():
         if not content or not isinstance(content, str):
@@ -198,9 +199,9 @@ def _is_approximately_equal(occ1: dict, occ2: dict) -> bool:
     return False
 
 
-def verify_indicator_consistency(indicators: Dict[str, List[dict]]) -> List[ConsistencyItem]:
+def verify_indicator_consistency(indicators: dict[str, list[dict]]) -> list[ConsistencyItem]:
     """跨章节指标自洽性核查：比对不同章节出现同名指标的数值是否一致，生成结构化比对表。"""
-    items: List[ConsistencyItem] = []
+    items: list[ConsistencyItem] = []
     item_idx = 1
 
     for param_name, occurrences in indicators.items():
@@ -212,7 +213,7 @@ def verify_indicator_consistency(indicators: Dict[str, List[dict]]) -> List[Cons
 
             # 聚类：针对基准数据进行近似等价值判定
             target_occs = baseline_occs if baseline_occs else occurrences
-            clusters: List[List[dict]] = []
+            clusters: list[list[dict]] = []
             for occ in target_occs:
                 matched_cluster = None
                 for c in clusters:
@@ -345,12 +346,12 @@ def verify_indicator_consistency(indicators: Dict[str, List[dict]]) -> List[Cons
     return items
 
 
-def verify_citation_traceability(chapters: Dict[str, str], project_materials: Optional[List[str]] = None) -> List[ConsistencyItem]:
+def verify_citation_traceability(chapters: dict[str, str], project_materials: list[str] | None = None) -> list[ConsistencyItem]:
     """引用标记与出处溯源核验：
     - 统计并核查全书中的 【源:...】、【标:...】、【网:...】 引用标签
     - 检测空内容引用标签（如 【源:】 / 【标:】 / 【网:】）及全文零引用情形
     """
-    items: List[ConsistencyItem] = []
+    items: list[ConsistencyItem] = []
     item_idx = 1
 
     total_citations = 0
@@ -462,13 +463,13 @@ def verify_citation_traceability(chapters: Dict[str, str], project_materials: Op
     return items
 
 
-def verify_upstream_downstream_coherence(chapters: Dict[str, str], report_type: str = "") -> List[ConsistencyItem]:
+def verify_upstream_downstream_coherence(chapters: dict[str, str], report_type: str = "") -> list[ConsistencyItem]:
     """上下游章节逻辑呼应检查：
     - 检查是否存在空白/未生成的章节
     - 核验第一章与末章可行性结论关键词是否呼应
     - 章节数 >= 3 时给出基础链路完整性提示
     """
-    items: List[ConsistencyItem] = []
+    items: list[ConsistencyItem] = []
     item_idx = 1
 
     seqs = sorted([int(k) for k in chapters.keys() if str(k).lstrip('-').isdigit()])
@@ -541,13 +542,13 @@ def verify_upstream_downstream_coherence(chapters: Dict[str, str], report_type: 
 
 
 def run_full_context_verification(
-    chapters: Dict[str, str],
+    chapters: dict[str, str],
     project: str = "",
     report_type: str = "",
-    project_materials: Optional[List[str]] = None,
+    project_materials: list[str] | None = None,
 ) -> ContextVerifyResponse:
     """执行全流程报告上下文与自洽性核验，返回结构化诊断报告。"""
-    all_items: List[ConsistencyItem] = []
+    all_items: list[ConsistencyItem] = []
 
     # 1. 核心指标前后自洽核验
     indicators = extract_indicators_from_chapters(chapters)

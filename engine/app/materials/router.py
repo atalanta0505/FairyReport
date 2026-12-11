@@ -16,20 +16,12 @@ from .. import db as db_module
 from .. import models
 from ..config import settings
 from ..embedding import get_embedder
+from ..projects.router import get_project_or_404
 from .chunking import ALLOWED_EXTS, chunk_text
 from .converters import to_markdown
 from .vectorstore import ProjectVectorStore
 
 router = APIRouter(prefix="/projects/{name}/materials", tags=["materials"])
-
-
-def _get_project(session: Session, name: str) -> models.Project:
-    proj = session.execute(
-        select(models.Project).where(models.Project.name == name)
-    ).scalars().first()
-    if not proj:
-        raise HTTPException(status_code=404, detail=f"项目不存在：{name}")
-    return proj
 
 
 class IngestRequest(BaseModel):
@@ -65,7 +57,7 @@ class MaterialOut(BaseModel):
     created_at: str
 
     @classmethod
-    def from_orm(cls, m: "models.Material") -> "MaterialOut":
+    def from_model(cls, m: "models.Material") -> "MaterialOut":
         return cls(
             id=m.id,
             source_id=m.source_id,
@@ -207,7 +199,7 @@ def ingest_materials(
     session: Session = Depends(db_module.get_db),
 ):
     """按本地文件路径摄取资料（docx/xlsx/csv/pdf/md/txt）。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
     files_dir = settings.files_dir(name)
     files_dir.mkdir(parents=True, exist_ok=True)
     vector_dir = settings.vector_dir(name)
@@ -230,7 +222,7 @@ def ingest_materials(
         # 扩展名非法 → 4xx
         if ext not in ALLOWED_EXTS:
             raise HTTPException(
-                status_code=415, detail=f"不支持的扩展名：{ext}（仅支持 docx/xlsx/csv/md/txt）"
+                status_code=415, detail=f"不支持的扩展名：{ext}（仅支持 docx/xlsx/csv/pdf/md/txt）"
             )
 
         res = _process_file(session, proj, store, embedder, fpath, copy_dest_dir=str(files_dir))
@@ -246,7 +238,7 @@ def upload_materials(
     session: Session = Depends(db_module.get_db),
 ):
     """通过文件流导入工程底稿至本地项目目录并自动分块入库（适配拖拽或文件选择器上传）。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
     files_dir = settings.files_dir(name)
     files_dir.mkdir(parents=True, exist_ok=True)
     vector_dir = settings.vector_dir(name)
@@ -261,7 +253,7 @@ def upload_materials(
         ext = os.path.splitext(filename)[1].lower()
         if ext not in ALLOWED_EXTS:
             raise HTTPException(
-                status_code=415, detail=f"不支持的扩展名：{ext}（仅支持 docx/xlsx/csv/md/txt）"
+                status_code=415, detail=f"不支持的扩展名：{ext}（仅支持 docx/xlsx/csv/pdf/md/txt）"
             )
         try:
             content_bytes = base64.b64decode(item.content_base64)
@@ -284,7 +276,7 @@ def scan_materials(
     session: Session = Depends(db_module.get_db),
 ):
     """扫描项目 files 目录下的所有资料文件并自动分块向量化入库。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
     files_dir = settings.files_dir(name)
     files_dir.mkdir(parents=True, exist_ok=True)
     vector_dir = settings.vector_dir(name)
@@ -311,19 +303,19 @@ def scan_materials(
 @router.get("", response_model=list[MaterialOut])
 def list_materials(name: str, session: Session = Depends(db_module.get_db)):
     """列出项目下所有资料。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
     rows = session.execute(
         select(models.Material)
         .where(models.Material.project_id == proj.id)
         .order_by(models.Material.id)
     ).scalars().all()
-    return [MaterialOut.from_orm(r) for r in rows]
+    return [MaterialOut.from_model(r) for r in rows]
 
 
 @router.delete("/{source_id}", status_code=204)
 def delete_material(name: str, source_id: str, session: Session = Depends(db_module.get_db)):
     """按来源删除资料（文件 + 向量同步删除）。"""
-    proj = _get_project(session, name)
+    proj = get_project_or_404(session, name)
     mat = session.execute(
         select(models.Material).where(
             models.Material.project_id == proj.id,

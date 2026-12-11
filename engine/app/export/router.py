@@ -28,14 +28,19 @@ class VerifyContextRequest(BaseModel):
     chapters: dict = Field(default_factory=dict)
 
 
+def _validate_chapters_map(chapters: dict) -> None:
+    """校验导出/核验接口传入的 chapters 映射非空且各章值为字符串。"""
+    if not chapters or not isinstance(chapters, dict):
+        raise HTTPException(status_code=422, detail="chapters 不能为空")
+    for k, v in chapters.items():
+        if not isinstance(v, str):
+            raise HTTPException(status_code=422, detail=f"chapter {k} 内容必须为字符串")
+
+
 @router.post("/verify-context", response_model=ContextVerifyResponse)
 def verify_context_endpoint(req: VerifyContextRequest):
     """导出前全文与修改上下文自洽性核验：跨章节数据比对、出处溯源完整性与逻辑呼应。"""
-    if not req.chapters or not isinstance(req.chapters, dict):
-        raise HTTPException(status_code=422, detail="chapters 不能为空")
-    for k, v in req.chapters.items():
-        if not isinstance(v, str):
-            raise HTTPException(status_code=422, detail=f"chapter {k} 内容必须为字符串")
+    _validate_chapters_map(req.chapters)
 
     res = run_full_context_verification(
         chapters=req.chapters,
@@ -75,12 +80,7 @@ def _exports_dir() -> str:
 @router.post("/docx")
 def export_docx(req: ExportDocxRequest):
     """合并章节 markdown 导出 docx；chapters 空/非法 → 422。"""
-    # chapters 非空且为 dict[str, str]
-    if not req.chapters or not isinstance(req.chapters, dict):
-        raise HTTPException(status_code=422, detail="chapters 不能为空")
-    for k, v in req.chapters.items():
-        if not isinstance(v, str):
-            raise HTTPException(status_code=422, detail=f"chapter {k} 内容必须为字符串")
+    _validate_chapters_map(req.chapters)
 
     # 按 seq 合并 + 全局参考文献表
     try:
@@ -127,11 +127,7 @@ class ExportMdRequest(BaseModel):
 @router.post("/md")
 def export_md(req: ExportMdRequest):
     """合并章节 markdown 导出 .md 成果文件；chapters 空/非法 → 422。"""
-    if not req.chapters or not isinstance(req.chapters, dict):
-        raise HTTPException(status_code=422, detail="chapters 不能为空")
-    for k, v in req.chapters.items():
-        if not isinstance(v, str):
-            raise HTTPException(status_code=422, detail=f"chapter {k} 内容必须为字符串")
+    _validate_chapters_map(req.chapters)
 
     try:
         final_md = build_merged_md(req.chapters, include_refs=req.include_refs, project=req.project)

@@ -12,7 +12,6 @@ from . import templates_loader as tmpl
 from .outline import (
     _extract_chapter_titles,
     find_chapter_heading_indices,
-    is_placeholder_h1,
     parse_chapter_seq,
 )
 from .prompts import (
@@ -29,12 +28,10 @@ from .prompts import (
     TECH_INSUFFICIENT_DATA_RULES,
     TECH_REVIEW_SYSTEM_PROMPT,
     TECH_WRITING_FRAMEWORK,
-    TEMPERATURE_HINT,
     TEMPERATURE_MODIFY,
     TEMPERATURE_WRITING,
     TOP_P,
     _BASE_WRITING_PROMPT,
-    _HINT_SYSTEM_PROMPT,
     _MODIFY_SYSTEM_PROMPT,
 )
 
@@ -123,28 +120,6 @@ def _build_writing_system_prompt(report_type: str = "",
         rules += f"\n\n本章编写提示：{writing_hint}"
 
     return base + "\n" + rules
-
-
-def _trim_outline_to_position(outline_md: str, allowed_seqs: list) -> str:
-    """裁剪大纲，只保留 allowed_seqs 中的章（写作顺序位置 <= 当前章）。"""
-    lines = outline_md.split('\n')
-    chapter_idx_set = set(find_chapter_heading_indices(lines))
-    allowed_set = set(allowed_seqs)
-    result = []
-    in_chapter = True
-    h1_count = 0
-
-    for idx, line in enumerate(lines):
-        s = line.strip()
-        if s.startswith("# ") and is_placeholder_h1(s[2:]):
-            continue
-        if idx in chapter_idx_set:
-            h1_count += 1
-            in_chapter = (h1_count in allowed_set)
-        if in_chapter:
-            result.append(line)
-
-    return '\n'.join(result)
 
 
 def _count_chinese_chars(text: str) -> int:
@@ -300,30 +275,6 @@ def _build_section_quota_block(hierarchy: dict, allocation: dict) -> str:
     )
 
     return "\n".join(lines)
-
-
-def check_chapter_word_limit(content: str, report_type: str, chapter_title: str, ch_seq: int):
-    """后置校验：章字数是否在预算内。返回 (is_over, wc, budget, warning_msg)。"""
-    budget = tmpl.get_chapter_word_budget(report_type, ch_seq)
-    wc = _count_chinese_chars(content)
-    ratio = (wc / budget * 100) if budget > 0 else 0
-
-    if budget > 0 and wc > budget * 1.15:
-        over = int(ratio - 100)
-        msg = (f"实际字数{wc:,}字，计划字数{budget:,}字，"
-               f"实际字数超过计划字数{over}%")
-        return True, wc, budget, msg
-    elif budget > 0 and wc < budget * 0.85:
-        pct = int(ratio)
-        msg = (f"实际字数{wc:,}字，计划字数{budget:,}字，"
-               f"实际字数为计划字数的{pct}%，建议充实")
-        return True, wc, budget, msg
-    elif budget > 0:
-        pct = int(ratio)
-        msg = (f"实际字数{wc:,}字，计划字数{budget:,}字，"
-               f"实际字数为计划字数的{pct}%，达标 ✓")
-        return False, wc, budget, msg
-    return False, wc, budget, ""
 
 
 _REPORT_TITLE_KEYWORDS = (
@@ -655,17 +606,19 @@ def normalize_chapter_markdown(text: str, skeleton: str = "") -> str:
                     b += 1
 
                 if b < len(lines):
+                    def _is_special_md_line(s: str) -> bool:
+                        return (
+                            s.startswith('#') or
+                            s.startswith('|') or
+                            s.startswith('-') or
+                            s.startswith('*') or
+                            s.startswith('>') or
+                            s.startswith('```') or
+                            bool(re.match(r'^\d+[\.、]', s))
+                        )
+
                     first_body = lines[b].strip()
-                    is_special = (
-                        first_body.startswith('#') or
-                        first_body.startswith('|') or
-                        first_body.startswith('-') or
-                        first_body.startswith('*') or
-                        first_body.startswith('>') or
-                        first_body.startswith('```') or
-                        bool(re.match(r'^\d+[\.、]', first_body))
-                    )
-                    if not is_special:
+                    if not _is_special_md_line(first_body):
                         has_end_punct = bool(re.search(r'[。！？；!?;:…”’\.：—~]$', first_body))
                         norm_first = first_body if has_end_punct else (first_body + "。")
 
@@ -676,16 +629,7 @@ def normalize_chapter_markdown(text: str, skeleton: str = "") -> str:
                                 c += 1
                             if c < len(lines):
                                 second_body = lines[c].strip()
-                                is_second_special = (
-                                    second_body.startswith('#') or
-                                    second_body.startswith('|') or
-                                    second_body.startswith('-') or
-                                    second_body.startswith('*') or
-                                    second_body.startswith('>') or
-                                    second_body.startswith('```') or
-                                    bool(re.match(r'^\d+[\.、]', second_body))
-                                )
-                                if not is_second_special:
+                                if not _is_special_md_line(second_body):
                                     new_lines.append("")
                                     new_lines.append(norm_first + second_body)
                                     i = c
@@ -713,53 +657,6 @@ class ChapterWriter:
         self.report_type = report_type
         self.total_words = total_words
 
-    # ── 写作提示生成 ──
-    def generate_hint(self, chapter_title: str, chapter_seq: int,
-                      outline_md: str, writing_order: list,
-                      predecessor_hints: dict = None,
-                      report_name: str = "",
-                      user_instruction: str = "",
-                      existing_hint: str = "") -> str:
-        """为给定章生成写作提示。"""
-        pos = writing_order.index(chapter_seq)
-        trimmed_outline = _trim_outline_to_position(outline_md, writing_order[:pos + 1])
-
-        wo_str = " → ".join(str(s) for s in writing_order)
-        is_first = (pos == 0)
-        predecessor_seqs = writing_order[:pos]
-
-        prompt = (
-            f"报告类型：{self.report_type}\n"
-            f"项目名称：{report_name}\n"
-            f"大纲（仅含已编写或待编写的章节，后续章已隐藏）：\n{trimmed_outline}\n\n"
-            f"编写顺序：{wo_str}\n"
-            f"当前章「{chapter_title}」处于第 {pos + 1} 顺位\n"
-        )
-        if is_first:
-            prompt += "（当前章是写作顺序第 1 顺位，无前序章）\n\n"
-        else:
-            prompt += f"前序章：第 {'、'.join(str(s) for s in predecessor_seqs)} 章\n\n"
-            if predecessor_hints:
-                prompt += "已生成的前序章提示词：\n"
-                for seq in predecessor_seqs:
-                    hint = predecessor_hints.get(seq, "")
-                    if hint:
-                        prompt += f"- 第{seq}章提示词：{hint}\n"
-                prompt += "\n"
-
-        if user_instruction:
-            prompt += (
-                f"⚠️ 修改模式：请根据用户意图调整现有提示词。\n"
-                f"用户修改意图：{user_instruction}\n"
-                f"现有提示词：{existing_hint or '（无）'}\n"
-            )
-            prompt += "\n"
-
-        prompt += f"请为「{chapter_title}」撰写编写提示：\n\n{REASONING_CHINESE_DEFENSE_PROMPT}"
-        hint = self.llm.chat(prompt, system_prompt=_HINT_SYSTEM_PROMPT,
-                             temperature=TEMPERATURE_HINT).strip()
-        return hint
-
     # ── 章节写作（非流式）──
     def write_chapter(self, chapter_title: str, outline_md: str,
                       predecessor_chapters: dict, rag_context: str,
@@ -780,26 +677,6 @@ class ChapterWriter:
                                 presence_penalty=PRESENCE_PENALTY,
                                 top_p=TOP_P)
         return normalize_chapter_markdown(raw_res, skeleton=skeleton)
-
-    # ── 章节写作（流式）──
-    def write_chapter_stream(self, chapter_title: str, outline_md: str,
-                              predecessor_chapters: dict, rag_context: str,
-                              topic: str, callback=None, writing_hint: str = "",
-                              report_name: str = "",
-                              chapter_budget: int = 0,
-                              is_summary: bool = False,
-                              chapter_seq: int = 0) -> str:
-        prompt, system = self._build_chapter_write_args(
-            chapter_title, outline_md, predecessor_chapters, rag_context, topic, writing_hint,
-            report_name=report_name, chapter_budget=chapter_budget, is_summary=is_summary,
-            chapter_seq=chapter_seq,
-        )
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        return self.llm.chat_stream(messages, temperature=TEMPERATURE_WRITING,
-                                    callback=callback,
-                                    frequency_penalty=FREQUENCY_PENALTY,
-                                    presence_penalty=PRESENCE_PENALTY,
-                                    top_p=TOP_P)
 
     # ── 章节写作参数构建（含字数预算注入）──
     def _build_chapter_write_args(self, chapter_title: str, outline_md: str,

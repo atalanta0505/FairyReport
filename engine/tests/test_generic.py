@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from engine.app.config import settings
-from engine.app.generic.store import GenericStore
+from engine.app.generic.store import GenericNotInstalled, GenericStore
 from engine.tools.build_generic_pack import build_pack
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -41,18 +41,16 @@ def test_local_install_status_and_query(client, tmp_path):
     assert s["installed"] is True
     assert s["version"] == manifest["version"]
 
-    q = client.get("/generic/query", params={"text": "可行性研究", "n": 5})
-    assert q.status_code == 200, q.text
-    assert len(q.json()["results"]) > 0
-    r0 = q.json()["results"][0]
+    results = GenericStore.query("可行性研究", n=5)
+    assert len(results) > 0
+    r0 = results[0]
     assert "text" in r0 and "source" in r0
 
 
-def test_not_installed_query_404(client):
-    """未安装知识包时发起检索返回 404。"""
-    resp = client.get("/generic/query", params={"text": "x"})
-    assert resp.status_code == 404
-    assert "未安装" in resp.json()["detail"]
+def test_not_installed_store_query_raises(client):
+    """未安装知识包时调用 GenericStore.query 抛出 GenericNotInstalled。"""
+    with pytest.raises(GenericNotInstalled):
+        GenericStore.query("x")
 
 
 def test_tamper_rejected_no_half_install(client, tmp_path):

@@ -400,7 +400,7 @@ def test_refs_standardization_and_no_isolated_z():
     assert "【网:" not in numbered_body
 
 
-def test_project_web_refs_persistence_and_fuzzy_url_extract(tmp_path):
+def test_project_web_refs_persistence_and_fuzzy_url_extract():
     """验证项目级 web_refs 持久化及繁体/简写模糊 URL 匹配。"""
     from engine.app.writing.web_search import save_project_web_refs, get_project_web_refs
 
@@ -421,8 +421,17 @@ def test_project_web_refs_persistence_and_fuzzy_url_extract(tmp_path):
     assert url == "https://www.mee.gov.cn/ywgz/fgbz/bz/bzwb/shjbh/swrwpfbz/201401/t20140114_266403.shtml"
 
 
-def test_open_url_endpoint(client):
-    """验证 POST /writing/open-url 接口接受合法 HTTPS URL。"""
+def test_open_url_endpoint(client, monkeypatch):
+    """验证 POST /writing/open-url 接口打桩校验合法 HTTPS URL 与拦截非法协议。"""
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
+
     resp = client.post("/writing/open-url", json={"url": "https://www.gov.cn"})
     assert resp.status_code == 200
     assert resp.json()["ok"] is True
+    assert opened == ["https://www.gov.cn"]
+
+    bad = client.post("/writing/open-url", json={"url": "javascript:alert(1)"})
+    assert bad.status_code == 200
+    assert bad.json()["ok"] is False
+    assert opened == ["https://www.gov.cn"]

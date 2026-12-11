@@ -271,7 +271,7 @@ def test_upload_unsupported_extension_returns_415(client):
 
 
 def test_ingest_docx_succeeds_via_fallback_when_onnxruntime_dll_fails(
-    client, monkeypatch, tmp_path
+    client, tmp_path
 ):
     """复现用户反馈场景：当 onnxruntime_pybind11_state 报 WinError 1114 时，.docx 自动降级成功入库并可检索。"""
     from unittest.mock import patch

@@ -14,9 +14,7 @@
 - 支持 LaTeX 公式（$...$ / $$...$$）提取与斜体排版
 - 引用函数复用 engine/app/writing/refs.py
 """
-from pathlib import Path
 import re
-import sys
 
 from docx import Document
 from docx.enum.section import WD_SECTION
@@ -375,31 +373,6 @@ def _setup_body_section(doc: Document, header_title: str):
     body_sec._sectPr.append(pgNumType)
 
 
-def _find_pattern_template(report_type: str = "") -> Path | None:
-    """查找对应报告类型的 Word 模板文件（支持便携解压目录、PyInstaller 解压包与源码目录）。"""
-    if not report_type:
-        return None
-    candidate_dirs = []
-    if hasattr(sys, "executable"):
-        candidate_dirs.append(Path(sys.executable).parent / "pattern")
-    if hasattr(sys, "_MEIPASS"):
-        candidate_dirs.append(Path(sys._MEIPASS) / "pattern")
-    candidate_dirs.append(Path(__file__).resolve().parents[3] / "pattern")
-
-    safe_name = report_type.replace("/", "_").strip()
-    raw_name = report_type.strip()
-
-    for p_dir in candidate_dirs:
-        if p_dir.is_dir():
-            candidate = p_dir / f"{safe_name}.docx"
-            if candidate.is_file():
-                return candidate
-            candidate_raw = p_dir / f"{raw_name}.docx"
-            if candidate_raw.is_file():
-                return candidate_raw
-    return None
-
-
 def md_to_docx(
     md_content: str,
     output_path: str,
@@ -580,7 +553,7 @@ def md_to_docx(
             j = i + 1
             while j < len(lines):
                 nl = lines[j].strip()
-                if nl.startswith('|') and nl.endswith('|') and not nl.startswith('\x00'):
+                if nl.startswith('|') and nl.endswith('|'):
                     table_lines.append(nl)
                     j += 1
                 else:
@@ -653,7 +626,7 @@ def md_to_docx(
                     re.match(r'^[-*]\s+', next_stripped) or
                     re.match(r'^\d+[\.、]\s+', next_stripped) or
                     re.match(r'^\[\d+\]\s*', next_stripped) or
-                    next_stripped.startswith('\x00LATEX_DISPLAY_')
+                    next_stripped.startswith('__LATEX_DISPLAY_')
                 ):
                     break
                 para_lines.append(next_stripped)
@@ -672,6 +645,44 @@ def md_to_docx(
 
     doc.save(output_path)
     return output_path
+
+
+def _append_formatted_runs(
+    p,
+    text: str,
+    east_asia: str = '仿宋',
+    font_size: Pt = Pt(12),
+    force_bold: bool = False,
+    color: RGBColor = None,
+):
+    """按行内 LaTeX ($...$) 与 Markdown (**粗体** / *斜体*) 向段落追加格式化 run。"""
+    parts = _LATEX_INLINE.split(text)
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            run = p.add_run(f"${part}$")
+            _format_run(
+                run,
+                font_name='Times New Roman',
+                east_asia=east_asia,
+                font_size=font_size,
+                bold=force_bold,
+                italic=True,
+                color=color,
+            )
+        else:
+            for seg_text, is_bold, is_italic in _parse_inline_formatting(part):
+                if not seg_text:
+                    continue
+                run = p.add_run(seg_text)
+                _format_run(
+                    run,
+                    font_name='Times New Roman',
+                    east_asia=east_asia,
+                    font_size=font_size,
+                    bold=True if force_bold else is_bold,
+                    italic=is_italic,
+                    color=color,
+                )
 
 
 def _add_heading(doc: Document, text: str, level: int):
@@ -735,34 +746,7 @@ def _add_heading(doc: Document, text: str, level: int):
         bold = True
         color = RGBColor(0x33, 0x41, 0x55)
 
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
-            run = p.add_run(f"${part}$")
-            _format_run(
-                run,
-                font_name='Times New Roman',
-                east_asia=east_asia,
-                font_size=font_size,
-                bold=bold,
-                italic=True,
-                color=color,
-            )
-        else:
-            segments = _parse_inline_formatting(part)
-            for seg_text, is_bold, is_italic in segments:
-                if not seg_text:
-                    continue
-                run = p.add_run(seg_text)
-                _format_run(
-                    run,
-                    font_name='Times New Roman',
-                    east_asia=east_asia,
-                    font_size=font_size,
-                    bold=True if bold else is_bold,
-                    italic=is_italic,
-                    color=color,
-                )
+    _append_formatted_runs(p, text, east_asia=east_asia, font_size=font_size, force_bold=bold, color=color)
 
 
 def _set_three_line_table_borders(table, has_header: bool = True):
@@ -1081,32 +1065,7 @@ def _add_table(doc: Document, table_lines: list):
                 # 填充文本与格式
                 east_asia = '黑体' if is_header else '仿宋'
                 font_size = Pt(10.5) if is_header else Pt(10)
-                parts = _LATEX_INLINE.split(cell_text)
-                for idx, part in enumerate(parts):
-                    if idx % 2 == 1:
-                        run = p.add_run(f"${part}$")
-                        _format_run(
-                            run,
-                            font_name='Times New Roman',
-                            east_asia=east_asia,
-                            font_size=font_size,
-                            bold=is_header,
-                            italic=True,
-                        )
-                    else:
-                        segments = _parse_inline_formatting(part)
-                        for seg_text, is_b, is_i in segments:
-                            if not seg_text:
-                                continue
-                            run = p.add_run(seg_text)
-                            _format_run(
-                                run,
-                                font_name='Times New Roman',
-                                east_asia=east_asia,
-                                font_size=font_size,
-                                bold=True if is_header else is_b,
-                                italic=is_i,
-                            )
+                _append_formatted_runs(p, cell_text, east_asia=east_asia, font_size=font_size, force_bold=is_header)
 
 
 def _add_formatted_paragraph(doc: Document, text: str):
@@ -1118,25 +1077,7 @@ def _add_formatted_paragraph(doc: Document, text: str):
     p.paragraph_format.space_after = Pt(2)
     p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
-            run = p.add_run(f"${part}$")
-            _format_run(run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(12), italic=True)
-        else:
-            segments = _parse_inline_formatting(part)
-            for seg_text, is_bold, is_italic in segments:
-                if not seg_text:
-                    continue
-                run = p.add_run(seg_text)
-                _format_run(
-                    run,
-                    font_name='Times New Roman',
-                    east_asia='仿宋',
-                    font_size=Pt(12),
-                    bold=is_bold,
-                    italic=is_italic,
-                )
+    _append_formatted_runs(p, text, east_asia='仿宋', font_size=Pt(12))
 
 
 def _add_bullet_item(doc: Document, text: str):
@@ -1152,25 +1093,7 @@ def _add_bullet_item(doc: Document, text: str):
     bullet_run = p.add_run("•  ")
     _format_run(bullet_run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(12))
 
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
-            run = p.add_run(f"${part}$")
-            _format_run(run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(12), italic=True)
-        else:
-            segments = _parse_inline_formatting(part)
-            for seg_text, is_bold, is_italic in segments:
-                if not seg_text:
-                    continue
-                run = p.add_run(seg_text)
-                _format_run(
-                    run,
-                    font_name='Times New Roman',
-                    east_asia='仿宋',
-                    font_size=Pt(12),
-                    bold=is_bold,
-                    italic=is_italic,
-                )
+    _append_formatted_runs(p, text, east_asia='仿宋', font_size=Pt(12))
 
 
 def _add_numbered_item(doc: Document, prefix: str, text: str):
@@ -1186,25 +1109,7 @@ def _add_numbered_item(doc: Document, prefix: str, text: str):
     num_run = p.add_run(f"{prefix} ")
     _format_run(num_run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(12))
 
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
-            run = p.add_run(f"${part}$")
-            _format_run(run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(12), italic=True)
-        else:
-            segments = _parse_inline_formatting(part)
-            for seg_text, is_bold, is_italic in segments:
-                if not seg_text:
-                    continue
-                run = p.add_run(seg_text)
-                _format_run(
-                    run,
-                    font_name='Times New Roman',
-                    east_asia='仿宋',
-                    font_size=Pt(12),
-                    bold=is_bold,
-                    italic=is_italic,
-                )
+    _append_formatted_runs(p, text, east_asia='仿宋', font_size=Pt(12))
 
 
 def _add_ref_item(doc: Document, prefix: str, text: str):
@@ -1222,25 +1127,7 @@ def _add_ref_item(doc: Document, prefix: str, text: str):
     num_run = p.add_run(f"{prefix} ")
     _format_run(num_run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(10.5), bold=True)
 
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
-            run = p.add_run(f"${part}$")
-            _format_run(run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(10.5), italic=True)
-        else:
-            segments = _parse_inline_formatting(part)
-            for seg_text, is_bold, is_italic in segments:
-                if not seg_text:
-                    continue
-                run = p.add_run(seg_text)
-                _format_run(
-                    run,
-                    font_name='Times New Roman',
-                    east_asia='仿宋',
-                    font_size=Pt(10.5),
-                    bold=is_bold,
-                    italic=is_italic,
-                )
+    _append_formatted_runs(p, text, east_asia='仿宋', font_size=Pt(10.5))
 
 
 def _add_blockquote(doc: Document, text: str):
@@ -1267,33 +1154,7 @@ def _add_blockquote(doc: Document, text: str):
     shd = parse_xml(r'<w:shd %s w:fill="F8FAFC"/>' % nsdecls('w'))
     pPr.append(shd)
 
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
-            run = p.add_run(f"${part}$")
-            _format_run(
-                run,
-                font_name='Times New Roman',
-                east_asia='楷体',
-                font_size=Pt(10.5),
-                italic=True,
-                color=RGBColor(0x33, 0x41, 0x55),
-            )
-        else:
-            segments = _parse_inline_formatting(part)
-            for seg_text, is_bold, is_italic in segments:
-                if not seg_text:
-                    continue
-                run = p.add_run(seg_text)
-                _format_run(
-                    run,
-                    font_name='Times New Roman',
-                    east_asia='楷体',
-                    font_size=Pt(10.5),
-                    bold=is_bold,
-                    italic=is_italic,
-                    color=RGBColor(0x33, 0x41, 0x55),
-                )
+    _append_formatted_runs(p, text, east_asia='楷体', font_size=Pt(10.5), color=RGBColor(0x33, 0x41, 0x55))
 
 
 def _parse_inline_formatting(text: str) -> list:
@@ -1470,34 +1331,6 @@ def format_ref_appendix(global_refs: list, numbering: dict) -> str:
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
-
-
-def generate_report_ref(chapters: dict, output_path: str, refs: list = None):
-    """生成三层参考文献文件 report_ref.md（从各章 📎 段合并去重）。
-
-    - 合并去重各章 📎 段引用得全局列表
-    - 剥离 📎、拼接正文、全文一次性编号
-    - 按编号排序输出参考文献
-    refs 参数保留向后兼容。
-    """
-    global_refs = merge_global_refs(chapters)
-
-    body_parts = []
-    for ch_key in sorted(chapters.keys(),
-                         key=lambda k: int(k) if str(k).lstrip('-').isdigit() else 0):
-        content = chapters.get(ch_key, "")
-        if content:
-            body_parts.append(_strip_ref_section(content))
-    full_body = "\n\n".join(body_parts)
-    full_body = normalize_chapter_markdown(full_body)
-    _, numbering = global_assign_ref_numbers(full_body)
-
-    ref_content = format_ref_appendix(global_refs, numbering)
-    try:
-        with open(output_path, 'w', encoding='utf-8') as f:
-            f.write(ref_content)
-    except IOError:
-        pass
 
 
 def build_merged_md(chapters: dict, include_refs: bool = True, project: str = "") -> str:

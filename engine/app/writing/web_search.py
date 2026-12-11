@@ -61,8 +61,11 @@ def set_transport(transport: httpx.BaseTransport | None) -> None:
     _transport = transport
 
 
-def get_transport() -> httpx.BaseTransport | None:
-    return _transport
+_DEFAULT_WEB_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+}
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -304,15 +307,10 @@ def _search_baidu(query: str, timeout: float, max_results: int = 5) -> list[dict
 
     clean_q = enhance_gov_query(query)
     baidu_url = f"https://www.baidu.com/s?wd={quote(clean_q)}&ie=utf-8&rn={max_results * 2}"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    }
 
     try:
         with httpx.Client(transport=_transport, timeout=timeout, follow_redirects=True) as client:
-            resp = client.get(baidu_url, headers=headers)
+            resp = client.get(baidu_url, headers=_DEFAULT_WEB_HEADERS)
             if resp.status_code == 200:
                 results = _parse_baidu_html(resp.text)
     except Exception as e:
@@ -364,14 +362,9 @@ def _search_bing(query: str, timeout: float, max_results: int = 5) -> list[dict]
     results: list[dict] = []
     clean_q = enhance_gov_query(query)
     bing_url = f"https://cn.bing.com/search?q={quote(clean_q)}&mkt=zh-CN"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    }
     try:
         with httpx.Client(transport=_transport, timeout=timeout, follow_redirects=True) as client:
-            resp = client.get(bing_url, headers=headers)
+            resp = client.get(bing_url, headers=_DEFAULT_WEB_HEADERS)
             if resp.status_code == 200:
                 results = _parse_bing_html(resp.text)
     except Exception as e:
@@ -421,14 +414,9 @@ def _search_duckduckgo(query: str, timeout: float, max_results: int = 5) -> list
     results: list[dict] = []
     clean_q = enhance_gov_query(query)
     ddg_url = f"https://html.duckduckgo.com/html/?q={quote(clean_q)}"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    }
     try:
         with httpx.Client(transport=_transport, timeout=timeout, follow_redirects=True) as client:
-            resp = client.get(ddg_url, headers=headers)
+            resp = client.get(ddg_url, headers=_DEFAULT_WEB_HEADERS)
             if resp.status_code == 200:
                 results = _parse_duckduckgo_html(resp.text)
     except Exception as e:

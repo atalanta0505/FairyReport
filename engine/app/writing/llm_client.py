@@ -35,10 +35,6 @@ def set_transport(transport: httpx.BaseTransport | None) -> None:
     _transport = transport
 
 
-def get_transport() -> httpx.BaseTransport | None:
-    return _transport
-
-
 class LLMError(Exception):
     """LLM 调用失败（已映射为 HTTP 状态码）。"""
 
@@ -449,30 +445,13 @@ class LLMClient:
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
-        try:
-            data = self._post_json(
-                self._payload(
-                    messages, temperature, frequency_penalty, presence_penalty,
-                    top_p, max_tokens, stream=False,
-                )
+        data = self._post_json(
+            self._payload(
+                messages, temperature, frequency_penalty, presence_penalty,
+                top_p, max_tokens, stream=False,
             )
-            return self._extract_non_stream_text(data, self.provider)
-        except LLMError:
-            raise
-
-    def chat_messages(
-        self, messages, temperature: float = 0.2, max_tokens: int = None,
-    ) -> str:
-        """非流式：直接接受 messages 列表。"""
-        try:
-            data = self._post_json(
-                self._payload(
-                    messages, temperature, 0.0, 0.0, 1.0, max_tokens, stream=False,
-                )
-            )
-            return self._extract_non_stream_text(data, self.provider)
-        except LLMError:
-            raise
+        )
+        return self._extract_non_stream_text(data, self.provider)
 
     def chat_stream(
         self, messages, temperature: float = 0.2, callback=None,

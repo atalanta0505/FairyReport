@@ -227,19 +227,15 @@ def _convert_csv(file_path: str) -> str | None:
         while len(r) < max_cols:
             r.append("")
     header = [c.strip() for c in rows[0]]
-    parts.append("| " + " | ".join(_esc_csv(c) for c in header) + " |")
+    parts.append("| " + " | ".join(_esc_md_table(c) for c in header) + " |")
     parts.append("| " + " | ".join(["---"] * max_cols) + " |")
     for row in rows[1:]:
         cells = [c.strip() for c in row]
         if not any(cells):
             continue
-        parts.append("| " + " | ".join(_esc_csv(c) for c in cells) + " |")
+        parts.append("| " + " | ".join(_esc_md_table(c) for c in cells) + " |")
 
     return "\n".join(parts)
-
-
-def _esc_csv(text: str) -> str:
-    return text.replace("|", "\\|").replace("\n", " ").strip()
 
 
 # ── pdf ──

@@ -229,9 +229,3 @@ class GenericStore:
             return cls._install_from_zip_bytes(zip_bytes, version=clean_ver)
         except zipfile.BadZipFile as e:
             raise GenericTamperError(f"知识包压缩文件损坏：{e}") from e
-
-    @classmethod
-    def reset(cls) -> None:
-        """清空本地通用知识库缓存状态与目录。"""
-        cls.close()
-        safe_rmtree(cls._generic_dir(), ignore_errors=True)
