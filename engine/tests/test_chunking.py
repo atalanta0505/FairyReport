@@ -20,12 +20,12 @@ def test_frl003_overlap_clamped_no_infinite_loop():
     # overlap=2000 远大于 size=100，必须被钳制，否则死循环
     chunks = chunking._chunk_segment(text, "x.md", size=100, overlap=2000, source_id="x.md")
     assert len(chunks) > 1
-    # 确认前进：每块起点递增
+    # 确认每块非空（累计长度严格递增）
     starts = []
     cur = 0
     for ch in chunks:
         starts.append(cur)
-        cur += len(ch["text"])  # 近似（忽略边界裁剪），仅验证不重复同一位置
+        cur += len(ch["text"])  # 累计非空块长度（不重复）
     assert len(set(starts)) == len(starts)  # 无重复位置
 
 

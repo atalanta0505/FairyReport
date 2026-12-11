@@ -33,7 +33,7 @@ def test_fastembed_embedder_uses_local_repo_model(tmp_path):
     embedder = FastEmbedEmbedder()
     assert embedder.dim == 384
 
-    # 当仓库本地模型目录存在 model_optimized.onnx 时，应传入 specific_model_path
+    # 触发加载时应传入 specific_model_path（本地预置模型存在）或 cache_dir（回退缓存目录）
     with patch("fastembed.TextEmbedding") as mock_cls:
         mock_instance = MagicMock()
         mock_instance.embed.return_value = [[0.1] * 384]
@@ -52,7 +52,7 @@ def test_fastembed_embedder_uses_local_repo_model(tmp_path):
 def test_fastembed_embedder_fallback_to_data_dir(tmp_path):
     embedder = FastEmbedEmbedder()
 
-    # 模拟仓库路径不存在，但 engine_data_dir/models/fastembed 存在
+    # 在 engine_data_dir/models/fastembed 存在模拟模型文件时，验证 TextEmbedding 被正常触发初始化一次
     data_model_dir = tmp_path / "models" / "fastembed"
     data_model_dir.mkdir(parents=True)
     (data_model_dir / "model_optimized.onnx").write_text("fake onnx", encoding="utf-8")

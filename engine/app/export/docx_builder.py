@@ -14,7 +14,6 @@
 - 支持 LaTeX 公式（$...$ / $$...$$）提取与斜体排版
 - 引用函数复用 engine/app/writing/refs.py
 """
-from datetime import datetime
 from pathlib import Path
 import re
 import sys
@@ -29,7 +28,6 @@ from docx.shared import Cm, Pt, RGBColor
 
 from ..writing.refs import (
     _strip_ref_section,
-    generate_global_ref_list,
     global_assign_ref_numbers,
     merge_global_refs,
 )
@@ -38,11 +36,6 @@ from ..writing.writer import normalize_chapter_markdown
 # ── LaTeX 公式正则 ──
 _LATEX_DISPLAY = re.compile(r'\$\$(.+?)\$\$', re.DOTALL)
 _LATEX_INLINE = re.compile(r'(?<!\$)\$(.+?)\$(?!\$)')
-
-
-def _has_latex_formulas(text: str) -> bool:
-    """检测文本是否含 LaTeX 公式。"""
-    return bool(_LATEX_INLINE.search(text)) or bool(_LATEX_DISPLAY.search(text))
 
 
 def _format_run(
@@ -99,17 +92,6 @@ def _init_document_styles(doc: Document):
     normal_style.paragraph_format.space_before = Pt(0)
     normal_style.paragraph_format.space_after = Pt(2)
     normal_style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-
-
-def _format_chinese_date(dt: datetime = None) -> str:
-    """格式化为中文标准公文日期：如 二〇二六年九月。"""
-    if dt is None:
-        dt = datetime.now()
-    digit_map = {'0': '〇', '1': '一', '2': '二', '3': '三', '4': '四', '5': '五', '6': '六', '7': '七', '8': '八', '9': '九'}
-    month_map = {1: '一', 2: '二', 3: '三', 4: '四', 5: '五', 6: '六', 7: '七', 8: '八', 9: '九', 10: '十', 11: '十一', 12: '十二'}
-    year_str = "".join(digit_map.get(c, c) for c in str(dt.year))
-    month_str = month_map.get(dt.month, str(dt.month))
-    return f"{year_str}年{month_str}月"
 
 
 def _add_cover_page(
@@ -273,7 +255,7 @@ def _add_toc_entry_paragraph(doc: Document, title: str, level: int, page_num: in
 
 
 def _add_toc_page(doc: Document, headings_for_toc: list = None):
-    """添加标准自动化目录页（Section 2），包含原生 Word TOC 域、预渲染点导线条目及自动更新配置。"""
+    """添加标准目录页（Section 2），包含原生 Word TOC 域与预渲染点导线条目（不写入 updateFields，避免 Word 打开弹窗警告）。"""
     toc_sec = doc.add_section(WD_SECTION.NEW_PAGE)
     _apply_section_margins(toc_sec)
     toc_sec.header.is_linked_to_previous = False
@@ -434,9 +416,8 @@ def md_to_docx(
 ) -> str:
     """把 Markdown 内容转为符合出版级排版规范的 Word 文档。
 
-    title 非空时在开头插入规范标准封面页（Level 0 / Title 样式），支持自动生成目录域及独立正文分节。
-    支持 skeleton 大纲骨架或 project 加载大纲，彻底消除节标题与正文粘连。
-    支持通过 report_type 匹配根目录 pattern/ 下的 15 种专用 Word 模板。
+    include_cover=True 时在开头插入规范标准封面页（Level 0 / Title 样式；title 为空时依次回退 project / report_type / "报告初稿"），并按需生成目录页及独立正文分节。
+    支持传入 skeleton 大纲骨架或按 project 加载 outline.json，彻底消除节标题与正文粘连。
     """
     if project and (not skeleton or not report_type):
         try:
@@ -1380,7 +1361,7 @@ def _split_heading_and_body(heading_text: str, known_headings: list = None) -> t
             if m:
                 h_part = m.group(1).strip()
                 rest = m.group(3).strip()
-                # 仅当 rest 明确具备正文起始特征（以正文引导词开头、包含句号、或长度 > 25 且包含标点）时才拆分
+                # 仅当 rest 明确具备正文起始特征（以正文引导词开头、包含句号、或长度 > 25）时才拆分
                 if rest and (any(rest.startswith(s) for s in _BODY_STARTERS) or "。" in rest or len(rest) > 25):
                     return h_part, rest
                 elif not rest:

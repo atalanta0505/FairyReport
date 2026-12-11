@@ -8,10 +8,8 @@ from engine.app.writing.refs import strip_fabricated_labels
 from engine.app.writing.writer import (
     _allocate_section_budgets,
     _build_section_quota_block,
-    _count_chinese_chars,
     _count_content_chars,
     _parse_outline_hierarchy,
-    _strip_markdown_headings,
     _strip_markdown_tables,
     parse_tech_review_result,
 )
@@ -103,7 +101,7 @@ def test_build_section_quota_block_unconstrained_depth_advice():
 
 
 def test_pure_chinese_reasoning_constraint_in_prompts():
-    from engine.app.writing.outline import OutlineGenerator, _build_outline_system_prompt
+    from engine.app.writing.outline import OutlineGenerator
     from engine.app.writing.prompts import (
         COMPLIANCE_REVIEW_SYSTEM_PROMPT,
         FAST_REVIEW_SYSTEM_PROMPT,
@@ -141,7 +139,7 @@ def test_pure_chinese_reasoning_constraint_in_prompts():
     for prompt_text in all_system_prompts:
         assert REASONING_CHINESE_DEFENSE_PROMPT in prompt_text
 
-    # 3. 验证 Outline 生成与排序的用户 Prompt 注入
+    # 3. 验证纯中文防御常量可正常拼入大纲排序 Prompt 模板（注：未实际调用 OutlineGenerator 方法）
     outline_gen = OutlineGenerator(llm=None, report_type="可行性研究报告")
     order_prompt = (
         f"已生成以下大纲：\n\n# 第一章 概述\n\n"

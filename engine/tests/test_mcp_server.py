@@ -23,7 +23,6 @@ from engine.mcp_server import (
     get_report_blueprint,
     ingest_project_materials,
     list_report_templates,
-    mcp,
     retrieve_report_evidence,
     verify_report_consistency,
 )
@@ -190,7 +189,6 @@ def test_prompt_and_no_key_fallback(monkeypatch):
 def test_pyproject_bundles_templates_and_patterns():
     """确保 uvx / pip 从仓库安装时，15 类大纲 JSON 与 15 套封面模板均随包打入。"""
     import tomllib
-    from pathlib import Path
 
     repo_root = Path(__file__).resolve().parents[2]
     data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -237,7 +235,6 @@ def test_ingest_project_materials_supports_directory_scan(tmp_path: Path):
 def test_pyproject_decouples_optional_rag_and_avoids_bare_ip():
     """核心 MCP 依赖与重型 [rag] 依赖解耦，且 pyproject 元数据不含裸 IP 链接。"""
     import tomllib
-    from pathlib import Path
 
     repo_root = Path(__file__).resolve().parents[2]
     data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))

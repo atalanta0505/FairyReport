@@ -83,7 +83,7 @@ def _extract_url_for_label(label: str, rag_context: str = "", project_name: str 
 def extract_chapter_refs(body: str, rag_context: str = "", project_name: str = "") -> list:
     """提取正文中所有引用标签及其来源信息。
 
-    返回 [{"label", "name", "source", "type"}, ...]；同标签去重，按首次出现排序。
+    返回 [{"label", "name", "source", "type"}, ...]；同标签去重，按「项目资料 → 规程标准 → 网页链接 → [Z]」分组且组内按首次出现排序。
     """
     if not body:
         return []

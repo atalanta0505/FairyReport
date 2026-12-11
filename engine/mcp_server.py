@@ -28,7 +28,6 @@ import os
 import re
 import sys
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 # 严格将日志输出指向 stderr，防止污染 MCP stdio JSON-RPC 通信流
@@ -37,7 +36,6 @@ logging.basicConfig(
     format="[FairyReport-MCP] %(levelname)s: %(message)s",
     stream=sys.stderr,
 )
-_logger = logging.getLogger("fairyreport.mcp")
 
 try:
     from mcp.server.mcpserver import MCPServer
@@ -83,8 +81,6 @@ mcp = MCPServer(
     "FairyReport",
     instructions=_INSTRUCTIONS,
 )
-
-_SAFE_PROJECT_RE = re.compile(r"^[^/\\:*?\"<>|\s]+$")
 
 
 def _normalize_project_name(project: str) -> str:
@@ -253,7 +249,7 @@ def ingest_project_materials(
     project: str,
     file_paths: list[str],
 ) -> dict[str, Any]:
-    """将本地工程底稿或参考资料（支持 .pdf, .docx, .xlsx, .txt, .md）解析、分块并向量化入库到指定项目知识库。
+    """将本地工程底稿或参考资料（支持 .pdf, .docx, .xlsx, .csv, .txt, .md）解析、分块并向量化入库到指定项目知识库。
 
     支持直接传入整个文件夹路径：当列表元素为文件夹时，会自动递归扫描并导入该目录下所有受支持的文档（自动跳过隐藏文件与 Office `~$` 临时锁文件），用户无需逐一列出文件名。
 
@@ -343,7 +339,7 @@ def retrieve_report_evidence(
     参数:
         query: 检索关键词或当前小节核心主题。
         project: 项目名称（若已通过 ingest_project_materials 导入底稿，传入对应项目名以检索本地底稿库）。
-        chapter_title: 当前撰写的章节标题（用于智能提炼高命中率行业与政策检索词）。
+        chapter_title: 当前撰写的章节标题（可选，透传回显用于调用方上下文追踪）。
         report_type: 报告类型（默认 "可行性研究报告"）。
         include_generic: 是否检索内置行业规程与通用标准库（默认 True）。
         include_web: 是否执行免 Key 权威联网检索（默认 True；离线环境或纯底稿测试可设为 False）。
@@ -388,7 +384,7 @@ def verify_report_consistency(
 
     参数:
         chapters: 章节序号到章节 Markdown 正文的映射字典，例如 {"1": "# 第一章 概述...", "7": "# 第七章 投资估算..."}。
-        project: 项目名称（可选，用于核对项目底稿引用真实性）。
+        project: 项目名称（可选预留参数，当前版本仅做名称规范化，暂未与项目底稿库比对）。
         report_type: 报告类型名称。
     """
     if not chapters or not isinstance(chapters, dict):

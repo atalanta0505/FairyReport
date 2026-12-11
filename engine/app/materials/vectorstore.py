@@ -6,7 +6,6 @@ upsert 以 source_id 为键构建稳定 ID，保证幂等；delete_by_source 按
 import gc
 import hashlib
 import logging
-import os
 import shutil
 import time
 from pathlib import Path

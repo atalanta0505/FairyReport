@@ -1,7 +1,7 @@
 """
-资料格式转换 — 移植自根目录 converters/（五格式统一转 Markdown 文本）。
+资料格式转换 — 六格式统一转 Markdown 文本。
 
-支持：docx / xlsx / csv / md / txt。
+支持：docx / xlsx / csv / pdf / md / txt。
 入口：to_markdown(file_path) -> str | None
 """
 import csv

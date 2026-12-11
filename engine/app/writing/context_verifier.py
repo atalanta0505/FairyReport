@@ -347,8 +347,8 @@ def verify_indicator_consistency(indicators: Dict[str, List[dict]]) -> List[Cons
 
 def verify_citation_traceability(chapters: Dict[str, str], project_materials: Optional[List[str]] = None) -> List[ConsistencyItem]:
     """引用标记与出处溯源核验：
-    - 检查全书中的 【源:...】、【标:...】、【网:...】 及 [N]
-    - 检查是否有破损标记、无来源标记或无 URL 的互联网条目
+    - 统计并核查全书中的 【源:...】、【标:...】、【网:...】 引用标签
+    - 检测空内容引用标签（如 【源:】 / 【标:】 / 【网:】）及全文零引用情形
     """
     items: List[ConsistencyItem] = []
     item_idx = 1
@@ -463,9 +463,10 @@ def verify_citation_traceability(chapters: Dict[str, str], project_materials: Op
 
 
 def verify_upstream_downstream_coherence(chapters: Dict[str, str], report_type: str = "") -> List[ConsistencyItem]:
-    """上下游章节逻辑呼应与人工修改影响分析：
-    - 首章概述（第一章）与后续方案章、投资章及末章研究结论的逻辑呼应
-    - 检查是否存在篇幅异常悬殊或核心章节缺漏的情况
+    """上下游章节逻辑呼应检查：
+    - 检查是否存在空白/未生成的章节
+    - 核验第一章与末章可行性结论关键词是否呼应
+    - 章节数 >= 3 时给出基础链路完整性提示
     """
     items: List[ConsistencyItem] = []
     item_idx = 1

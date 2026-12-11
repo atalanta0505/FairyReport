@@ -28,7 +28,7 @@ import chromadb
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_SOURCE = _REPO_ROOT / "generic_knowledge"
 
-# 引擎分块与嵌入（独立自洽，相对导入）
+# 引擎分块与嵌入（将仓库根目录加入 sys.path 后绝对导入）
 import sys  # noqa: E402
 
 sys.path.insert(0, str(_REPO_ROOT))

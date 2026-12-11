@@ -6,23 +6,20 @@ LLM 客户端 — httpx 直连 OpenAI 兼容 chat/completions 及 Anthropic 原�
   同时保持 DeepSeek 与自定义测试桩 URL 原样不变
 - 按厂商协议层自适应（OpenAI、Google Gemini、Anthropic Claude）自动过滤不兼容的采样惩罚参数，防止 400 报错
 - 原生兼容 Anthropic Claude 官方接口（https://api.anthropic.com -> /v1/messages + x-api-key）
-- 非流式 chat() 与流式 chat_stream()（SSE 透传，generator）
-- 1+3 指数退避重试（上游 5xx/429/超时/连接错误）；4xx 非 429 不重试
-- 上游 5xx/连接错误 → 502；超时 → 504
+- 非流式 chat()、回调流式 chat_stream() 与生成器流式 chat_stream_iter()（SSE 透传）
+- 1+3 指数退避重试（上游 5xx/瞬时 429/超时/连接错误）；4xx 及配额耗尽型 429 不重试
+- 上游 5xx/瞬时 429/连接错误 → 502；超时 → 504；其余 4xx 透传原状态码
 - HTTP 传输层可注入（测试用 MockTransport，不联网）
 """
 from __future__ import annotations
 
 import json
-import logging
 import re
 import time
 from typing import Iterator
 from urllib.parse import urlparse
 
 import httpx
-
-_logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 4  # 1 initial + 3 retries
 RETRY_DELAYS = [2, 4, 8]  # 秒；测试可 monkeypatch 为 0

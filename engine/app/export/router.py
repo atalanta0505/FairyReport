@@ -3,7 +3,7 @@
 
 POST /export/docx {project, title, chapters{seq: md}, include_refs 默认 true}
 → 按 seq 合并 → 全局参考文献表（复用 writing.refs）→ 生成 docx 到 ENGINE_DATA_DIR/exports/
-→ 返回 {path, size_bytes}；chapters 空/非法 → 422。
+→ 返回 {path, size_bytes, filename}；chapters 空/非法 → 422。
 """
 import os
 import re

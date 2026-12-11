@@ -2,7 +2,6 @@
 专家审阅与修改系统测试 — 提示词、结构化解析、审查/修订端点及持久化 CRUD。
 """
 import json
-import os
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +13,6 @@ from engine.app.writing.writer import (
     ChapterWriter,
     expert_review_chapter,
     parse_expert_review_result,
-    parse_tech_review_result,
 )
 
 LLM_CONFIG = {

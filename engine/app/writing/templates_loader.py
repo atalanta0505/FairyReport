@@ -11,13 +11,7 @@ import sys
 from pathlib import Path
 
 from ..generic.store import GenericStore
-from .prompts import (
-    DEFAULT_MAX_WORDS_PER_CHAPTER,
-    DEFAULT_SUMMARY_CHAPTER_LIMIT,
-    MAX_WORDS_PER_CHAPTER,
-    REPORT_WORD_LIMITS,
-    TEMPLATE_MAP,
-)
+from .prompts import TEMPLATE_MAP
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -235,5 +229,5 @@ def get_writing_order_reason(report_type: str) -> str:
 
 
 def require_installed() -> None:
-    """显式要求模板可用（已安装知识包或存在本地内置 templates）；不可用则抛 409。"""
+    """显式要求模板可用（已安装知识包或存在本地内置 templates）；不可用则抛 TemplatesNotInstalled。"""
     _templates_dir()

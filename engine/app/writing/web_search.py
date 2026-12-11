@@ -1,8 +1,8 @@
 """
 权威政务与智库联网检索 — 免 Key 百度第一优先搜索调度与自媒体黑名单精准过滤。
 
-1. 国内公网第一优先级免 Key 百度检索（https://www.baidu.com/s?wd=...）；
-2. 备用兜底：保留 Bing 与 DuckDuckGo 作为第 2、3 备用通道；
+1. 若配置了 TAVILY_API_KEY，优先调用 Tavily 检索；未配置或无结果时降级至免 Key 百度检索（https://www.baidu.com/s?wd=...）；
+2. 备用兜底：保留 Bing 与 DuckDuckGo 作为免 Key 第 2、3 备用通道；
 3. 废除狭隘白名单（全面采信政府、高校、行业标准平台、协会智库、企业公示等权威源）；
 4. 严格黑名单拦截：严格过滤自媒体、论坛、非权威博客（知乎、CSDN、百家号、小红书、微信公众号、微博等）；
 5. 文本清洗与格式化输出：【网:标题】\\n  URL\\n  > 摘要正文；
@@ -123,7 +123,7 @@ _T2S_MAP = str.maketrans({
     '路': '路', '橋': '桥', '梁': '梁', '鐵': '铁', '鋼': '钢', '鋁': '铝',
     '銅': '铜', '礦': '矿', '品': '品', '廢': '废', '棄': '弃', '置': '置',
     '循': '循', '綜': '综', '利': '利', '用': '用', '水': '水', '土': '土',
-    '持': '持', '治': '治', '檔': '档', '案': '案', '測': '测', '算': '算',
+    '持': '持', '治': '治', '檔': '档', '案': '案', '算': '算',
 })
 
 
@@ -243,8 +243,6 @@ def _parse_baidu_html(html_text: str) -> list[dict]:
             "div",
             class_=lambda c: c and ("result" in c or "c-container" in c),
         )
-        if not containers:
-            containers = soup.find_all("div", class_=["result", "c-container"])
 
         for item in containers:
             h3 = item.find("h3")
@@ -560,7 +558,7 @@ def search_gov_web(
 ) -> str:
     """免 Key 国内高可用权威联网检索（百度第一优先，严格黑名单拦截）。
 
-    1. 第一优先级百度免 Key 调度，Bing / DuckDuckGo 备用兜底；
+    1. 若配置 TAVILY_API_KEY 则优先走 Tavily，否则或无结果时走免 Key 百度第一优先，Bing / DuckDuckGo 备用兜底；
     2. 全面采信政府、高校智库、行业标准与企业公开信息，100% 拦截自媒体黑名单；
     3. 严格 3.5 秒超时控制与全异常静默熔断降级；
     4. 网页标题与内容清洗：转义括号符号，截断长标题与摘要；

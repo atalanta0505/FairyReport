@@ -15,8 +15,6 @@ from engine.app.writing.refs import (
 )
 from engine.app.writing.web_search import (
     BLACKLIST_DOMAINS,
-    _parse_baidu_html,
-    _search_baidu,
     clean_snippet,
     clean_title,
     enhance_gov_query,
@@ -221,7 +219,7 @@ def test_baidu_html_parsing_and_blacklist_filtering():
 
 
 def test_search_zero_key_fallback_to_bing_and_ddg():
-    # 百度返回空，降级由 Bing / DuckDuckGo 提供
+    # 百度返回空时，降级由 Bing 备用通道提供结果
     fake_bing_html = """
     <html><body><ol id="b_results">
       <li class="b_algo">
@@ -403,9 +401,8 @@ def test_refs_standardization_and_no_isolated_z():
 
 
 def test_project_web_refs_persistence_and_fuzzy_url_extract(tmp_path):
-    """验证项目级 web_refs 持久化、繁体/简写模糊 URL 匹配及 open-url 功能。"""
+    """验证项目级 web_refs 持久化及繁体/简写模糊 URL 匹配。"""
     from engine.app.writing.web_search import save_project_web_refs, get_project_web_refs
-    from engine.app.writing.refs import _extract_url_for_label
 
     proj_name = "test_fuzzy_web_proj"
     items = [
@@ -425,7 +422,7 @@ def test_project_web_refs_persistence_and_fuzzy_url_extract(tmp_path):
 
 
 def test_open_url_endpoint(client):
-    """验证 POST /writing/open-url 接口参数校验。"""
+    """验证 POST /writing/open-url 接口接受合法 HTTPS URL。"""
     resp = client.post("/writing/open-url", json={"url": "https://www.gov.cn"})
     assert resp.status_code == 200
     assert resp.json()["ok"] is True

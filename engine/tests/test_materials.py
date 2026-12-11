@@ -219,7 +219,7 @@ def test_ingest_exception_returns_error_result_and_rolls_back(client, monkeypatc
 
 
 def test_ingest_empty_file_returns_error_result(client, tmp_path):
-    """空文件摄取返回 status='error' 且 chunk_count=0。"""
+    """空文件摄取返回 status='error' 且包含“内容为空”提示。"""
     name = _make_project(client)
     empty_f = tmp_path / "empty.txt"
     empty_f.write_text("   \n\t  ", encoding="utf-8")

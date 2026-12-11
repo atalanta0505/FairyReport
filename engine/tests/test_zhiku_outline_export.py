@@ -1,9 +1,7 @@
 """针对智库专报大纲生成与写作、Word全报告自动目录、报告标题保真的目标验证测试。"""
-import os
-import pytest
 from docx import Document
 
-from engine.app.writing.outline import OutlineGenerator, _extract_chapter_titles, parse_chapter_seq
+from engine.app.writing.outline import OutlineGenerator, _extract_chapter_titles
 from engine.app.writing.writer import ChapterWriter, _extract_chapter_skeleton, normalize_chapter_markdown
 from engine.app.export.docx_builder import build_merged_md, md_to_docx
 
@@ -123,7 +121,7 @@ def test_export_auto_toc_renders_visible_entries_for_all_reports(tmp_path):
     doc = Document(out_path)
     assert len(doc.sections) == 3, "期望包含 3 个 Section（封面、目录、正文）"
 
-    # 获取第二节（目录节）中的所有段落
+    # 获取文档全部段落（校验目录标题与章节条目；点导线制表位校验见下方 XML 断言）
     all_paras = [p.text for p in doc.paragraphs]
     assert any("目    录" in t for t in all_paras)
 
@@ -253,7 +251,7 @@ def test_zhiku_resolve_chapter_seq_and_skeleton_injection():
 
 
 def test_zhiku_merged_export_recovers_missing_h1_and_renders_in_docx(tmp_path):
-    """验证当大模型生成的第二章（二、...）与附表章缺失 # 一级标题时，
+    """验证当大模型生成的第 3 章（二、...）与第 5 章（附件/附表）缺失 # 一级标题时，
     build_merged_md 与 md_to_docx 仍能从 outline.json 自动补齐并在 Word 目录及导航大纲中恢复。"""
     import json
     from engine.app.config import settings
@@ -467,7 +465,7 @@ def test_zhiku_heading_purity_and_anti_truncation(tmp_path):
     3. 专报小节标题纯化：标点符号、特殊字符（引号、加号、句号、逗号）自动纯化为纯中文短语，且标题保持完整不截断；
     4. 导出 Word 中 Heading 样式完整保留整个标题，后半段绝不会沦为正文。
     """
-    from engine.app.export.docx_builder import _split_heading_and_body, md_to_docx
+    from engine.app.export.docx_builder import _split_heading_and_body
     from engine.app.writing.outline import _build_zhiku_outline_prompt
 
     # 1. 验证提示词铁律已硬化生效

@@ -48,7 +48,6 @@ def health():
 
 
 # ── 本地前端构建产物静态资源托管（仅服务本机回环访问）──
-import os
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles

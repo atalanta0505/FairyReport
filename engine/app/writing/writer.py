@@ -125,14 +125,6 @@ def _build_writing_system_prompt(report_type: str = "",
     return base + "\n" + rules
 
 
-def _count_chapters(outline_md: str) -> int:
-    """统计大纲中章标题数。"""
-    matches = re.findall(r'^#\s+第.+章', outline_md, re.MULTILINE)
-    if matches:
-        return len(matches)
-    return len(find_chapter_heading_indices(outline_md.split('\n'))) or 1
-
-
 def _trim_outline_to_position(outline_md: str, allowed_seqs: list) -> str:
     """裁剪大纲，只保留 allowed_seqs 中的章（写作顺序位置 <= 当前章）。"""
     lines = outline_md.split('\n')
@@ -239,7 +231,7 @@ def _parse_outline_hierarchy(outline_md: str, chapter_seq: int) -> dict:
 def _allocate_section_budgets(hierarchy: dict, chapter_budget: int) -> dict:
     """将字数预算分配到各 H3 子节。
 
-    策略：按 H2 均分，H2 内按 H3 均分，结果取整到 50。
+    策略：存在 H3 时按全章 H3 总数均分（向下取整到 50，余数补给首个 H2/H3），H2 预算为其下属 H3 之和；无 H3 时按 H2 均分。
     """
     h2_sections = hierarchy["h2_sections"]
     if not h2_sections:
@@ -695,7 +687,7 @@ def normalize_chapter_markdown(text: str, skeleton: str = "") -> str:
                                 )
                                 if not is_second_special:
                                     new_lines.append("")
-                                    new_lines.append(norm_first + ("" if second_body.startswith(" ") else "") + second_body)
+                                    new_lines.append(norm_first + second_body)
                                     i = c
                                     merged = True
 
@@ -1022,14 +1014,6 @@ class ChapterWriter:
                 if t_clean and (clean_no_hash == t_clean or clean_no_hash in t_clean or t_clean in clean_no_hash):
                     return seq
         # 3. outline.py 的通用解析（支持 第X章、一、二、1.、导语 等）
-        seq = parse_chapter_seq(chapter_title)
-        if seq > 0:
-            return seq
-        return cls._parse_chapter_seq(chapter_title)
-
-    @staticmethod
-    def _parse_chapter_seq(chapter_title: str) -> int:
-        """从 '第X章 xxx'、公文序号等提取章序号（复用 outline.parse_chapter_seq 单一事实源）。"""
         return parse_chapter_seq(chapter_title)
 
     def _build_prev_context(self, predecessor_chapters: dict) -> str:

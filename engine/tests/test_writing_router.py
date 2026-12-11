@@ -118,7 +118,7 @@ def test_outline_409_no_pack(client, monkeypatch):
 
 
 def test_outline_builtin_templates_out_of_box(client):
-    """未同步云端知识包时，默认直接使用本地内置 generic_knowledge/templates 开箱即用生成大纲。"""
+    """未安装本地离线通用知识包时，默认直接使用本地内置 generic_knowledge/templates 开箱即用生成大纲。"""
     _set_llm(LLMStub())
     resp = client.post("/writing/outline", json={
         "project": "builtin_demo", "report_type": "可行性研究报告", "llm_config": LLM_CONFIG,
@@ -174,7 +174,7 @@ def test_chapter_stream_sse_format_and_rag(client, installed_pack):
 def test_chapter_stream_thought_chunks(client, installed_pack):
     """chapter stream=true：透传思考片段。"""
     name = _make_project_with_material(client)
-    stub = _set_llm(LLMStub(chunks=[
+    _set_llm(LLMStub(chunks=[
         '{"type": "thought", "chunk": "正在推演水文参数"}',
         '正文段落第一节。',
     ]))
@@ -307,7 +307,7 @@ def test_hints_get_empty_when_missing(client):
     assert resp.json()["hint"] == ""
 
 
-# ── 脱敏：LLM 请求 Authorization 不含完整 key ──
+# ── 请求头校验：LLM 请求使用标准 Bearer Authorization 头（日志脱敏见 test_mask_key）──
 def test_key_not_leaked_in_request_headers(client):
     """key 不落盘不泄露：LLM 请求 Authorization 为标准 Bearer 头（日志脱敏用例见 test_mask_key）。"""
     stub = _set_llm(LLMStub(content="修订文本"))

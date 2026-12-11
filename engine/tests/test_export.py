@@ -1,6 +1,5 @@
 """导出 docx 测试：出版级排版/页面边距/标题层级/字体与缩进/三线表/参考文献/422/落盘（不联网）。"""
 import os
-import re
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -149,7 +148,7 @@ def test_export_publication_typography_and_margins(client):
     assert "w:pBdr" in quote_xml
     assert 'w:fill="F8FAFC"' in quote_xml
 
-    # 5. 验证无序列表与有序列表悬挂缩进
+    # 5. 验证无序列表悬挂缩进
     bullet_p = [p for p in doc.paragraphs if "第一条清单要点" in p.text][0]
     assert bullet_p.paragraph_format.left_indent.pt == 24.0
     assert bullet_p.paragraph_format.first_line_indent.pt == -12.0
@@ -403,7 +402,6 @@ def test_export_mermaid_flow_chart_to_table(client):
 def test_docx_glued_heading_decoupling_and_double_period_cleanup(client, tmp_path):
     """V2-T48 验证：导出 docx 自动解耦长粘连节标题，Heading 样式仅含纯标题，根除双句号。"""
     from engine.app.export.docx_builder import _split_heading_and_body, md_to_docx
-    from docx import Document
 
     # 1. 单元函数验证 _split_heading_and_body
     h1, b1 = _split_heading_and_body(
@@ -450,7 +448,6 @@ def test_docx_glued_heading_decoupling_and_double_period_cleanup(client, tmp_pat
 
 def test_bibliography_separate_lines(tmp_path):
     """验证参考文献条目在 Word 导出中逐条独立成段，悬挂缩进排版，绝不糊在一起。"""
-    from docx.shared import Pt
     from engine.app.export.docx_builder import md_to_docx
     md_content = (
         "# 项目报告\n\n"

@@ -7,7 +7,6 @@
 - 上下游章节呼应与空白章节截击
 - 导出路由 POST /export/verify-context 接口与错误处理
 """
-import pytest
 from fastapi.testclient import TestClient
 
 from engine.app.main import app

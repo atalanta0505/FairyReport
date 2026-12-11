@@ -2,7 +2,7 @@
 写作链路路由 — 大纲/章节/审阅/修订/提示。
 
 - llm_config 缺字段 → 422（Pydantic 校验）
-- 通用包未装 → 409（outline/chapter 需模板与字数预算）
+- 通用包与本地内置模板均不可用 → 409（outline/chapter 需模板与字数预算）
 - chapter stream=true → SSE 透传；stream=false → JSON
 - 上游 5xx/超时 → 502/504；key 不落盘（仅请求内持有）
 """
@@ -14,20 +14,18 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..config import settings
-from ..embedding import get_embedder
 from . import templates_loader as tmpl
 from .llm_client import LLMClient, LLMError
-from .outline import DYNAMIC_OPINION_REPORT_TYPES, OutlineGenerator, _extract_chapter_titles, parse_chapter_seq
+from .outline import DYNAMIC_OPINION_REPORT_TYPES, OutlineGenerator, _extract_chapter_titles
 from .prompts import (
     FREQUENCY_PENALTY,
     PRESENCE_PENALTY,
     REPORT_TYPES,
-    TECH_REVIEW_SYSTEM_PROMPT,
     TEMPERATURE_WRITING,
     TOP_P,
 )
 from .rag import query_rag
-from .refs import extract_chapter_refs, build_chapter_ref_section, strip_fabricated_labels
+from .refs import extract_chapter_refs, build_chapter_ref_section
 from .templates_loader import TemplatesNotInstalled
 from .writer import (
     ChapterWriter,
@@ -35,7 +33,6 @@ from .writer import (
     _extract_chapter_skeleton,
     parse_expert_review_result,
     parse_tech_review_result,
-    _build_writing_system_prompt,
 )
 
 router = APIRouter(tags=["writing"])
@@ -257,13 +254,10 @@ def get_project_chapters(name: str):
 @router.post("/writing/projects/{name}/chapters/{seq}", response_model=ChaptersData)
 def save_project_chapter(name: str, seq: int, req: ChapterSaveRequest):
     """保存单章 markdown 内容到 chapters.json 并落盘 chapters/chapter_{seq}.md。"""
-    chapter_title = ""
     skeleton = ""
     try:
         outline_data = _read_outline_file(name)
         if outline_data.outline_md:
-            titles = _extract_chapter_titles(outline_data.outline_md)
-            chapter_title = titles.get(seq, "")
             skeleton = _extract_chapter_skeleton(outline_data.outline_md, seq)
     except Exception:
         pass
@@ -385,7 +379,7 @@ def delete_project_full_review(name: str):
 # ── 写作端点 ──
 @router.get("/writing/templates", response_model=list[TemplateItemOut])
 def list_templates():
-    """返回 14 种标准投前咨询报告类型及其建议字数预算列表。"""
+    """返回 15 种标准投前咨询报告类型及其建议字数预算列表。"""
     items = []
     for rt in REPORT_TYPES:
         limit = tmpl.get_word_limit(rt)
@@ -404,7 +398,7 @@ def list_templates():
 
 @router.post("/writing/outline")
 def outline(req: OutlineRequest):
-    """生成大纲 → outline_md + 章节列表。通用包未装→409。若 req.project 存在，自动落盘保存。"""
+    """生成大纲 → outline_md + 章节列表。通用包与内置模板均不可用时返回 409。若 req.project 存在，自动落盘保存。"""
     _require_pack()
     llm = _make_llm(req.llm_config)
     gen = OutlineGenerator(llm, req.report_type, tmpl.get_word_limit(req.report_type))
@@ -784,7 +778,7 @@ def save_hint_endpoint(req: HintSaveRequest):
 @router.get("/writing/hints/{project}/{ch_seq}")
 def get_hint_endpoint(project: str, ch_seq: int):
     """读取章节提示（本地，不需 llm_config）。"""
-    from .hints import load_hint, get_predecessor_hints
+    from .hints import load_hint
     hint = load_hint(project, ch_seq)
     return {"ch_seq": ch_seq, "hint": hint}
 

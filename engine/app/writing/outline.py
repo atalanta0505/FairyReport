@@ -1,7 +1,7 @@
 """
 大纲生成 — 移植自根目录 outline.py。
 
-模板函数改调 engine writing.templates_loader（从已安装通用包读）。
+模板函数改调 engine writing.templates_loader（优先读已安装通用包，缺省回退内置模板库）。
 """
 import re
 
@@ -9,7 +9,6 @@ from . import templates_loader as tmpl
 from .prompts import (
     ORDER_SYSTEM_PROMPT,
     REASONING_CHINESE_DEFENSE_PROMPT,
-    TEMPERATURE_HINT,
     TEMPERATURE_ORDER,
     TEMPERATURE_OUTLINE,
     _OUTLINE_BASE_PROMPT,

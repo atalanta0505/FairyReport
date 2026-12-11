@@ -206,7 +206,7 @@ def ingest_materials(
     body: IngestRequest,
     session: Session = Depends(db_module.get_db),
 ):
-    """按本地文件路径摄取资料（docx/xlsx/csv/md/txt）。"""
+    """按本地文件路径摄取资料（docx/xlsx/csv/pdf/md/txt）。"""
     proj = _get_project(session, name)
     files_dir = settings.files_dir(name)
     files_dir.mkdir(parents=True, exist_ok=True)
