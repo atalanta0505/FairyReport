@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { startEngine, pollHealth, type EngineHandle } from "../lib/engine";
+import { isTauri } from "../lib/state";
 import { useSettingsStore } from "./settings";
 
 export type EngineStatus = "idle" | "starting" | "healthy" | "error";
@@ -16,7 +17,7 @@ export const useEngineStore = defineStore("engine", () => {
 
     // 0. 浏览器环境自适应：若在纯 Web 环境（非 Tauri）中访问，优先探测当前同源后端地址
     if (
-      typeof (globalThis as any).__TAURI_INTERNALS__ === "undefined" &&
+      !isTauri() &&
       typeof window !== "undefined" &&
       window.location &&
       (window.location.protocol === "http:" || window.location.protocol === "https:")
@@ -64,7 +65,7 @@ export const useEngineStore = defineStore("engine", () => {
           baseUrl.value = testUrl;
           status.value = "healthy";
           isRemote.value = false;
-          if (typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined") {
+          if (isTauri()) {
             const { invoke } = await import("@tauri-apps/api/core");
             await invoke("log_from_js", { msg: `[Engine] 检测到本地运行中的服务，已成功直连: ${testUrl}` });
           }
@@ -74,7 +75,7 @@ export const useEngineStore = defineStore("engine", () => {
         }
       }
 
-      if (typeof (globalThis as any).__TAURI_INTERNALS__ === "undefined") {
+      if (!isTauri()) {
         throw new Error("开发环境未在 8001/8000 端口检测到引擎服务，请先在终端启动 uvicorn。");
       }
       handle = await startEngine();

@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { testLlmConnection as apiTestLlmConnection } from "../lib/engineApi";
-import { readState, writeState } from "../lib/state";
+import { isTauri, readState, writeState } from "../lib/state";
 
 export const DEFAULT_ENGINE_URL = "";
 export const DEFAULT_LLM_BASE_URL = "https://api.deepseek.com";
@@ -144,7 +144,7 @@ async function getHttpFetch() {
     if (
       http &&
       typeof http.fetch === "function" &&
-      (typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined" ||
+      (isTauri() ||
         typeof (http.fetch as any).mock !== "undefined")
     ) {
       return http.fetch;

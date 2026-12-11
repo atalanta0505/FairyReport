@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, watch } from "vue";
+import { buildLlmConfigFromSettings, useActionMessage } from "../lib/uiHelpers";
 import { useEngineStore } from "../stores/engine";
 import { useProjectStore } from "../stores/project";
 import { useSettingsStore } from "../stores/settings";
@@ -8,16 +9,7 @@ const engine = useEngineStore();
 const settings = useSettingsStore();
 const projectStore = useProjectStore();
 
-const actionMessage = ref<{ type: "success" | "error"; text: string } | null>(null);
-
-function showMsg(text: string, type: "success" | "error" = "success") {
-  actionMessage.value = { type, text };
-  setTimeout(() => {
-    if (actionMessage.value?.text === text) {
-      actionMessage.value = null;
-    }
-  }, 4000);
-}
+const { actionMessage, showMsg } = useActionMessage();
 
 async function ensureStep2State() {
   if (engine.baseUrl && projectStore.templates.length === 0) {
@@ -108,17 +100,12 @@ async function handleGenerateOutline() {
     showMsg("本地引擎未就绪，请等待引擎启动", "error");
     return;
   }
-  if (!settings.llmKey) {
-    showMsg("请先在右上角「设置」中配置 LLM API Key（如 DeepSeek Key）", "error");
-    return;
-  }
-
   try {
-    await projectStore.generateOutline(engine.baseUrl, {
-      api_key: settings.llmKey,
-      base_url: settings.llmBaseUrl || "https://api.deepseek.com",
-      model: settings.llmModel || "deepseek-flash",
-    });
+    const llmConfig = buildLlmConfigFromSettings(
+      settings,
+      "请先在右上角「设置」中配置 LLM API Key（如 DeepSeek Key）",
+    );
+    await projectStore.generateOutline(engine.baseUrl, llmConfig);
     showMsg("大纲智能生成成功！您可以在下方进行自由编辑与调整。");
   } catch (err) {
     showMsg(`生成大纲失败: ${(err as Error).message}`, "error");

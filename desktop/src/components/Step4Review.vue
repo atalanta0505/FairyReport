@@ -14,6 +14,13 @@ import {
   type ReferenceItem,
   type SubHeading,
 } from "../lib/markdown";
+import {
+  buildLlmConfigFromSettings,
+  focusRefCardInDrawer,
+  locateRefTagInCanvas,
+  openExternalWebUrl,
+  useActionMessage,
+} from "../lib/uiHelpers";
 import { useEngineStore } from "../stores/engine";
 import { useProjectStore } from "../stores/project";
 import { useSettingsStore } from "../stores/settings";
@@ -36,7 +43,7 @@ const activeHeadingId = ref<string | null>(null);
 const collapsedChapters = ref<Record<number, boolean>>({});
 
 // ── 全局操作通知 ──
-const actionMessage = ref<{ type: "success" | "error" | "info"; text: string } | null>(null);
+const { actionMessage, showMsg } = useActionMessage();
 
 // ── 审阅动态心跳与计时器 ──
 const reviewElapsedSeconds = ref<number>(0);
@@ -62,24 +69,8 @@ const revisionThoughtBodyRef = ref<HTMLElement | null>(null);
 
 const outlineHeadings = computed(() => extractOutlineHeadings(projectStore.outlineMd));
 
-function showMsg(text: string, type: "success" | "error" | "info" = "success") {
-  actionMessage.value = { type, text };
-  setTimeout(() => {
-    if (actionMessage.value?.text === text) {
-      actionMessage.value = null;
-    }
-  }, 4000);
-}
-
 function getLLMConfig(): engineApi.LLMConfig {
-  if (!settings.llmKey) {
-    throw new Error("请先在右上角「设置」中配置 LLM API Key");
-  }
-  return {
-    api_key: settings.llmKey,
-    base_url: settings.llmBaseUrl || "https://api.deepseek.com",
-    model: settings.llmModel || "deepseek-flash",
-  };
+  return buildLlmConfigFromSettings(settings);
 }
 
 async function ensureStep4State() {
@@ -441,7 +432,8 @@ function handleEditorCanvasClick(e: MouseEvent) {
   if (copyBtn) {
     e.stopPropagation();
     e.preventDefault();
-    const code = copyBtn.getAttribute("data-code");
+    const container = copyBtn.closest(".mermaid-container") as HTMLElement | null;
+    const code = container?.getAttribute("data-mermaid-code") || copyBtn.getAttribute("data-code");
     if (code && navigator.clipboard) {
       navigator.clipboard.writeText(code);
       showMsg("已复制 Mermaid 流程图源码至剪贴板！", "success");
@@ -463,7 +455,7 @@ function handleEditorCanvasClick(e: MouseEvent) {
   }
 
   // 3. 审阅问题高亮标记点击联动诊断抽屉
-  const issueMark = target.closest(".issue-highlight-mark") as HTMLElement | null;
+  const issueMark = target.closest(".review-issue-highlight") as HTMLElement | null;
   if (issueMark) {
     e.stopPropagation();
     e.preventDefault();
@@ -631,55 +623,12 @@ async function locateIssueInCanvas(issue: engineApi.ReviewIssue) {
 
 function openRefDrawerAndFocusCard(refTitle: string, refType?: "material" | "standard" | "web" | "all") {
   showRefDrawer.value = true;
-  if (refType && refType !== "all") {
-    refFilterType.value = refType;
-  } else {
-    refFilterType.value = "all";
-  }
-  nextTick(() => {
-    const allCards = document.querySelectorAll(".ref-drawer-panel .ref-card-item");
-    let targetCard: HTMLElement | null = null;
-    for (const card of allCards) {
-      const cardTitle = card.getAttribute("data-ref-title");
-      if (
-        cardTitle === refTitle ||
-        (cardTitle && refTitle && (cardTitle.includes(refTitle) || refTitle.includes(cardTitle)))
-      ) {
-        targetCard = card as HTMLElement;
-        break;
-      }
-    }
-    if (targetCard) {
-      targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      targetCard.classList.remove("ref-card-pulse");
-      void targetCard.offsetWidth;
-      targetCard.classList.add("ref-card-pulse");
-      setTimeout(() => {
-        targetCard?.classList.remove("ref-card-pulse");
-      }, 2000);
-    }
-  });
+  refFilterType.value = refType && refType !== "all" ? refType : "all";
+  focusRefCardInDrawer(refTitle);
 }
 
 function locateRefInCanvas(title: string) {
-  if (!editorCanvasRef.value) return;
-  const tags = editorCanvasRef.value.querySelectorAll(".inline-ref-tag");
-  let targetTag: HTMLElement | null = null;
-  for (const tag of tags) {
-    const t = tag.getAttribute("data-ref-title");
-    if (t === title || (t && title && (t.includes(title) || title.includes(t)))) {
-      targetTag = tag as HTMLElement;
-      break;
-    }
-  }
-  if (targetTag) {
-    targetTag.scrollIntoView({ behavior: "smooth", block: "center" });
-    targetTag.classList.remove("inline-ref-pulse");
-    void targetTag.offsetWidth;
-    targetTag.classList.add("inline-ref-pulse");
-    setTimeout(() => {
-      targetTag?.classList.remove("inline-ref-pulse");
-    }, 2000);
+  if (locateRefTagInCanvas(editorCanvasRef.value, title)) {
     showMsg(`已定位到正文引用位置：「${title}」`, "success");
   } else {
     showMsg(`未在当前正文视口中找到「${title}」引用标记`, "error");
@@ -687,24 +636,9 @@ function locateRefInCanvas(title: string) {
 }
 
 async function handleOpenWebUrl(url?: string) {
-  if (!url) {
+  await openExternalWebUrl(engine.baseUrl, url, () => {
     showMsg("暂无对应的有效网页链接", "info");
-    return;
-  }
-  try {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } catch {
-    try {
-      if (engine.baseUrl) {
-        await engineApi.openWebUrl(engine.baseUrl, url);
-      } else {
-        window.open(url, "_blank");
-      }
-    } catch {
-      window.open(url, "_blank");
-    }
-  }
+  });
 }
 
 async function scrollToSubheading(seq: number, headingId: string, sub: SubHeading, e?: Event) {
@@ -1743,7 +1677,7 @@ onUnmounted(() => {
   color: #1e293b;
 }
 
-.unwritten-chapter-placeholder {
+:deep(.unwritten-chapter-placeholder) {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1751,17 +1685,17 @@ onUnmounted(() => {
   padding: 60px 20px;
   text-align: center;
 }
-.unwritten-icon {
+:deep(.unwritten-icon) {
   font-size: 36px;
   margin-bottom: 12px;
 }
-.unwritten-title {
+:deep(.unwritten-title) {
   font-size: 16px;
   font-weight: 600;
   color: #334155;
   margin-bottom: 8px;
 }
-.unwritten-desc {
+:deep(.unwritten-desc) {
   font-size: 13px;
   color: #94a3b8;
   max-width: 480px;

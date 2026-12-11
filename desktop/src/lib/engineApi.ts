@@ -5,10 +5,11 @@
  * 覆盖项目管理、资料摄取与删除、行业标准离线知识包管理、模板大纲、流式写作、审阅修订、自洽核验、导出与模型连通探测等接口。
  */
 import { fetch as pluginFetch } from "@tauri-apps/plugin-http";
+import { isTauri } from "./state";
 
 function engineFetch(input: string | URL, init?: RequestInit): Promise<Response> {
   if (
-    typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined" ||
+    isTauri() ||
     (pluginFetch && typeof (pluginFetch as any).mock !== "undefined")
   ) {
     return pluginFetch(input, init);
@@ -698,21 +699,6 @@ export type ReviseStreamProgress =
   | { type: "chunk"; chunk: string }
   | { type: "done"; revised_text: string };
 
-/** 针对章节执行专家全维审阅或专项审查 */
-export async function reviewChapter(
-  baseUrl: string,
-  req: ReviewChapterRequest,
-): Promise<{ raw: string; review: ExpertReviewResult }> {
-  return request<{ raw: string; review: ExpertReviewResult }>(
-    baseUrl,
-    "/writing/review",
-    {
-      method: "POST",
-      body: JSON.stringify(req),
-    },
-  );
-}
-
 /** 流式全维专家审阅章节（SSE 透传，支持阶段/思考/诊断事件回调与 Promise 结果返回） */
 export async function streamChapterReview(
   baseUrl: string,
@@ -759,17 +745,6 @@ export async function streamChapterReview(
   }
 
   return { raw: rawBuffer, review: finalReview };
-}
-
-/** 针对章节执行 AI 定向修改与润色（非流式） */
-export async function reviseChapter(
-  baseUrl: string,
-  req: ReviseChapterRequest,
-): Promise<{ revised_text: string }> {
-  return request<{ revised_text: string }>(baseUrl, "/writing/revise", {
-    method: "POST",
-    body: JSON.stringify(req),
-  });
 }
 
 /** 针对章节执行流式 AI 定向修改与润色（SSE 流式透传思考推演过程） */

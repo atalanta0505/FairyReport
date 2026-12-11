@@ -22,7 +22,6 @@ import { createOutlineSlice } from "./slices/outlineSlice";
 import { createReviewSlice } from "./slices/reviewSlice";
 import { createWritingSlice } from "./slices/writingSlice";
 import type {
-  ActiveRevisionRecord,
   ChapterRevisionProgress,
   ChapterRunStatus,
   ChapterWritingProgress,
@@ -68,7 +67,6 @@ export const useProjectStore = defineStore("project", () => {
   const revisingIssueId = ref<string | null>(null);
   const revisionProgress = ref<ChapterRevisionProgress | null>(null);
   const chapterSnapshots = ref<Record<number, string>>({});
-  const activeRevision = ref<ActiveRevisionRecord | null>(null);
 
   const lastBaseUrl = ref<string>("");
   const loadingProjects = ref<boolean>(false);
@@ -116,7 +114,6 @@ export const useProjectStore = defineStore("project", () => {
     revisingIssueId,
     revisionProgress,
     chapterSnapshots,
-    activeRevision,
     lastBaseUrl,
     loadingProjects,
     loadingMaterials,
@@ -141,7 +138,6 @@ export const useProjectStore = defineStore("project", () => {
     chapterStatuses.value = {};
     chapterReviews.value = {};
     fullBookReview.value = null;
-    activeRevision.value = null;
   }
 
   async function hydrateActiveProject(baseUrl: string, project: ProjectOut) {

@@ -8,6 +8,7 @@
  */
 
 import { fetch as pluginFetch } from "@tauri-apps/plugin-http";
+import { isTauri } from "./state";
 
 export interface EngineChild {
   kill: () => Promise<void> | void;
@@ -78,7 +79,7 @@ export async function defaultSpawn(args: string[], cwd: string): Promise<EngineC
 }
 
 function defaultFetcher(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-  if (typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined") {
+  if (isTauri()) {
     return pluginFetch(input as any, init);
   }
   return window.fetch(input as any, init);
@@ -105,7 +106,7 @@ export async function pollHealth(
 
   for (let i = 0; i < maxAttempts; i++) {
     try {
-      if (isLocal && port && !deps?.fetcher && typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined") {
+      if (isLocal && port && !deps?.fetcher && isTauri()) {
         const { invoke } = await import("@tauri-apps/api/core");
         const ok = await invoke<boolean>("check_engine_health", { port });
         if (ok) return;

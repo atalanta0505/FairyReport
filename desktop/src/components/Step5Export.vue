@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { openExternalWebUrl } from "../lib/uiHelpers";
 import {
   assignGlobalRefNumbers,
   convertRefsToNumberedCitations,
@@ -348,24 +349,9 @@ async function openExportFolder(filePath?: string) {
 
 // ── 在系统默认浏览器中打开外部链接 ──
 async function handleOpenWebUrl(url?: string) {
-  if (!url) {
+  await openExternalWebUrl(engine.baseUrl, url, () => {
     showMsg("暂无对应的有效网页链接", "info");
-    return;
-  }
-  try {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } catch {
-    try {
-      if (engine.baseUrl) {
-        await engineApi.openWebUrl(engine.baseUrl, url);
-      } else {
-        window.open(url, "_blank");
-      }
-    } catch {
-      window.open(url, "_blank");
-    }
-  }
+  });
 }
 
 // ── 通过文件流保存导出的报告成果文件至本地目录 ──
@@ -1713,16 +1699,5 @@ async function handleDownloadExport(filePath?: string) {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 8px;
-}
-
-.btn-outline-danger {
-  background: transparent;
-  color: #dc2626;
-  border: 1px solid #fca5a5;
-}
-
-.btn-outline-danger:hover:not(:disabled) {
-  background: #fef2f2;
-  border-color: #ef4444;
 }
 </style>

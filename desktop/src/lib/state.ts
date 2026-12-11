@@ -21,7 +21,7 @@ const DEFAULT_STATE: PersistedState = {};
 let _cache: PersistedState | null = null;
 let _readPromise: Promise<PersistedState> | null = null;
 
-function isTauri(): boolean {
+export function isTauri(): boolean {
   return typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined";
 }
 

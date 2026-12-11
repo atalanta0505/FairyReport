@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
+import { isTauri } from "../lib/state";
+import { useActionMessage } from "../lib/uiHelpers";
 import { useEngineStore } from "../stores/engine";
 import { useProjectStore } from "../stores/project";
 
@@ -8,13 +10,11 @@ const projectStore = useProjectStore();
 
 const showNewProjectInput = ref(false);
 const newProjectName = ref("");
-const actionMessage = ref<{ type: "success" | "error" | "info"; text: string } | null>(null);
+const { actionMessage, showMsg } = useActionMessage();
 const isDragOver = ref(false);
 const browserFileInputRef = ref<HTMLInputElement | null>(null);
 
-function isTauriEnv(): boolean {
-  return typeof (globalThis as any).__TAURI_INTERNALS__ !== "undefined";
-}
+const isTauriEnv = isTauri;
 
 interface IngestFailure {
   filename: string;
@@ -22,15 +22,6 @@ interface IngestFailure {
   isPdfScan: boolean;
 }
 const ingestFailures = ref<IngestFailure[]>([]);
-
-function showMsg(text: string, type: "success" | "error" | "info" = "success") {
-  actionMessage.value = { type, text };
-  setTimeout(() => {
-    if (actionMessage.value?.text === text) {
-      actionMessage.value = null;
-    }
-  }, 4000);
-}
 
 onMounted(async () => {
   if (engine.status === "healthy") {
@@ -650,20 +641,6 @@ function nextStep() {
   color: #0369a1;
   font-size: 13px;
   margin-bottom: 16px;
-}
-
-.spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid #bae6fd;
-  border-top-color: #0284c7;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .materials-table-wrap {

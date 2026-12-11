@@ -84,7 +84,6 @@ export function createReviewSlice(
     revisingIssueId,
     revisionProgress,
     chapterSnapshots,
-    activeRevision,
     lastBaseUrl,
     error,
   } = state;
@@ -469,14 +468,6 @@ export function createReviewSlice(
       chapters.value[seq] = res.revised_text;
       await saveChapter(targetUrl, seq, res.revised_text, true);
       await clearChapterIssues(targetUrl, seq);
-
-      activeRevision.value = {
-        seq,
-        originalText,
-        revisedText: res.revised_text,
-        instruction,
-        createdAt: new Date().toISOString(),
-      };
       return res.revised_text;
     } catch (e) {
       error.value = (e as Error).message;
@@ -488,36 +479,10 @@ export function createReviewSlice(
     }
   }
 
-  async function runChapterRevision(
-    baseUrl: string,
-    seq: number,
-    instruction: string,
-    llmConfig: engineApi.LLMConfig,
-  ): Promise<string> {
-    return runChapterRevisionStream(baseUrl, seq, instruction, llmConfig);
-  }
-
-  async function applyRevision(baseUrl?: string, seq?: number): Promise<void> {
-    const targetUrl = baseUrl || lastBaseUrl.value;
-    if (!activeRevision.value) return;
-    const targetSeq = seq !== undefined ? seq : activeRevision.value.seq;
-    if (activeRevision.value.seq !== targetSeq) return;
-
-    const newText = activeRevision.value.revisedText;
-    chapters.value[targetSeq] = newText;
-    await saveChapter(targetUrl, targetSeq, newText, true);
-    await clearChapterIssues(targetUrl, targetSeq);
-    activeRevision.value = null;
-  }
-
   function stopBatchReview(): void {
     batchReviewing.value = false;
     clearReviewTimer();
     reviewProgress.value = null;
-  }
-
-  function discardRevision(): void {
-    activeRevision.value = null;
   }
 
   async function loadFullBookReview(
@@ -818,15 +783,6 @@ export function createReviewSlice(
     }
   }
 
-  async function runAllChaptersReview(
-    baseUrl: string,
-    llmConfig: engineApi.LLMConfig,
-    forceAll = false,
-    mode: "fast" | "all" = "fast",
-  ): Promise<void> {
-    await runFullBookReview(baseUrl, llmConfig, forceAll, mode);
-  }
-
   return {
     loadReviews,
     saveReview,
@@ -837,11 +793,7 @@ export function createReviewSlice(
     removeChapterIssue,
     clearChapterIssues,
     runChapterRevisionStream,
-    runChapterRevision,
-    applyRevision,
-    runAllChaptersReview,
     stopBatchReview,
-    discardRevision,
     loadFullBookReview,
     saveFullBookReview,
     deleteFullBookReview,

@@ -38,14 +38,6 @@ export interface ChapterRevisionProgress {
   thoughtText: string;
 }
 
-export interface ActiveRevisionRecord {
-  seq: number;
-  originalText: string;
-  revisedText: string;
-  instruction: string;
-  createdAt: string;
-}
-
 export interface ProjectStoreState {
   currentStep: Ref<number>;
   projects: Ref<ProjectOut[]>;
@@ -79,7 +71,6 @@ export interface ProjectStoreState {
   revisingIssueId: Ref<string | null>;
   revisionProgress: Ref<ChapterRevisionProgress | null>;
   chapterSnapshots: Ref<Record<number, string>>;
-  activeRevision: Ref<ActiveRevisionRecord | null>;
 
   lastBaseUrl: Ref<string>;
   loadingProjects: Ref<boolean>;

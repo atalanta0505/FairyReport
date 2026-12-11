@@ -1324,67 +1324,6 @@ describe("Pinia useProjectStore", () => {
   });
 
   describe("Step 4 专家审阅与修改系统", () => {
-    it("engineApi.reviewChapter: 发送审阅请求并返回结构化诊断", async () => {
-      const mockResult: engineApi.ExpertReviewResult = {
-        status: "通过",
-        score: 92,
-        summary: "合规与技术方案齐备",
-        issues: [
-          {
-            id: "ISSUE-1",
-            severity: "warning",
-            category: "数值计算",
-            message: "负荷计算存在微小偏差",
-            location: "3.2节",
-            suggestion: "建议核实",
-          },
-        ],
-        numerical_checks: [
-          { parameter: "总投资", extracted_value: "1000万元", status: "normal", note: "自洽" },
-        ],
-        data_gap_checklist: ["电网批复"],
-        suggestions: "整体表现优良",
-      };
-
-      mockFetch.mockResolvedValue(
-        jsonResponse({ raw: "raw text", review: mockResult }),
-      );
-
-      const res = await engineApi.reviewChapter(BASE_URL, {
-        chapter_text: "# 第一章 概述\n正文...",
-        chapter_title: "第一章 概述",
-        report_type: "可行性研究报告",
-        mode: "all",
-        llm_config: { api_key: "sk-test", base_url: "http://api", model: "m" },
-      });
-
-      expect(res.review.status).toBe("通过");
-      expect(res.review.score).toBe(92);
-      expect(res.review.issues).toHaveLength(1);
-      expect(mockFetch).toHaveBeenCalledWith(
-        `${BASE_URL}/writing/review`,
-        expect.objectContaining({ method: "POST" }),
-      );
-    });
-
-    it("engineApi.reviseChapter: 发送定向修订请求并返回修订正文", async () => {
-      mockFetch.mockResolvedValue(
-        jsonResponse({ revised_text: "# 第一章 概述\n修订后的正文内容。" }),
-      );
-
-      const res = await engineApi.reviseChapter(BASE_URL, {
-        chapter_text: "# 第一章 概述\n原正文...",
-        instruction: "补充合规论述",
-        llm_config: { api_key: "sk-test", base_url: "http://api", model: "m" },
-      });
-
-      expect(res.revised_text).toBe("# 第一章 概述\n修订后的正文内容。");
-      expect(mockFetch).toHaveBeenCalledWith(
-        `${BASE_URL}/writing/revise`,
-        expect.objectContaining({ method: "POST" }),
-      );
-    });
-
     it("engineApi.reviseChapterStream: 发送流式修订请求并透传 thought 与 revised_text", async () => {
       const ssePayload =
         'data: {"type": "stage", "stage": "reasoning", "message": "深度推演中..."}\n\n' +
@@ -1499,7 +1438,7 @@ describe("Pinia useProjectStore", () => {
       expect(store.reviewingSeq).toBeNull();
     });
 
-    it("store: runChapterRevision, applyRevision 与 discardRevision", async () => {
+    it("store: runChapterRevisionStream 流式就地修订并保存落盘", async () => {
       const store = useProjectStore();
       store.currentProject = { id: 1, name: "修订项目", created_at: "2026-08-25T00:00:00Z" };
       store.chapters[1] = "# 第一章 概述\n原文内容。";
@@ -1507,7 +1446,7 @@ describe("Pinia useProjectStore", () => {
 
       mockFetch.mockImplementation(async (url) => {
         const u = String(url);
-        if (u.includes("/writing/revise")) {
+        if (u.includes("/writing/revise_stream")) {
           return jsonResponse({ revised_text: "# 第一章 概述\n修订后内容。" });
         }
         if (u.includes("/chapters/1")) {
@@ -1516,32 +1455,15 @@ describe("Pinia useProjectStore", () => {
         return jsonResponse({});
       });
 
-      // 运行修订
-      const revised = await store.runChapterRevision(BASE_URL, 1, "优化表达", {
+      const revised = await store.runChapterRevisionStream(BASE_URL, 1, "优化表达", {
         api_key: "sk-test",
         base_url: "http://api",
         model: "m",
       });
 
       expect(revised).toBe("# 第一章 概述\n修订后内容。");
-      expect(store.activeRevision).not.toBeNull();
-      expect(store.activeRevision?.seq).toBe(1);
-      expect(store.activeRevision?.revisedText).toBe("# 第一章 概述\n修订后内容。");
-
-      // 采纳修订
-      await store.applyRevision(BASE_URL, 1);
       expect(store.chapters[1]).toBe("# 第一章 概述\n修订后内容。");
-      expect(store.activeRevision).toBeNull();
-
-      // 再次生成并放弃修订
-      await store.runChapterRevision(BASE_URL, 1, "再次优化", {
-        api_key: "sk-test",
-        base_url: "http://api",
-        model: "m",
-      });
-      expect(store.activeRevision).not.toBeNull();
-      store.discardRevision();
-      expect(store.activeRevision).toBeNull();
+      expect(store.revisingSeq).toBeNull();
     });
 
     it("store: runParagraphRevision 外科手术式单段落替换、自动清除问题与 undoChapterRevision 回滚", async () => {
@@ -1690,7 +1612,7 @@ describe("Pinia useProjectStore", () => {
       expect(store.currentStep).toBe(4);
     });
 
-    it("store: runAllChaptersReview 批量审查所有章节并维护 batchReviewing 状态", async () => {
+    it("store: runFullBookReview 批量审查所有章节并维护 batchReviewing 状态", async () => {
       const store = useProjectStore();
       store.currentProject = { id: 1, name: "批量审阅项目", created_at: "2026-08-25T00:00:00Z" };
       store.outlineChapters = [
@@ -1711,7 +1633,7 @@ describe("Pinia useProjectStore", () => {
 
       mockFetch.mockImplementation(async (url) => {
         const u = String(url);
-        if (u.includes("/writing/review")) {
+        if (u.includes("/writing/review_stream")) {
           return jsonResponse({ raw: "raw", review: mockReviewResult });
         }
         if (u.includes("/reviews/")) {
@@ -1720,7 +1642,7 @@ describe("Pinia useProjectStore", () => {
         return jsonResponse({});
       });
 
-      const reviewPromise = store.runAllChaptersReview(BASE_URL, {
+      const reviewPromise = store.runFullBookReview(BASE_URL, {
         api_key: "sk-test",
         base_url: "http://api",
         model: "m",
@@ -2106,14 +2028,14 @@ describe("Pinia useProjectStore", () => {
       expect(capturedMode).toBe("all");
     });
 
-    it("runChapterRevision 与 applyRevision 完整就地修订闭环", async () => {
+    it("runChapterRevisionStream 完整就地修订闭环", async () => {
       const store = useProjectStore();
       store.currentProject = { id: 1, name: "修订测试项目", created_at: "2026-08-26T00:00:00Z" };
       store.chapters = { 1: "# 第一章 概述\n原文未修改内容..." };
 
       mockFetch.mockImplementation(async (url: string | URL | Request) => {
         const u = url.toString();
-        if (u.includes("/writing/revise")) {
+        if (u.includes("/writing/revise_stream")) {
           return jsonResponse({
             revised_text: "# 第一章 概述\n修订后包含深化合规与投资估算的内容...",
           });
@@ -2125,10 +2047,8 @@ describe("Pinia useProjectStore", () => {
       });
 
       expect(store.revisingSeq).toBeNull();
-      expect(store.activeRevision).toBeNull();
 
-      // 执行修订
-      await store.runChapterRevision(
+      await store.runChapterRevisionStream(
         BASE_URL,
         1,
         "核对投资估算与合规要件",
@@ -2136,15 +2056,7 @@ describe("Pinia useProjectStore", () => {
       );
 
       expect(store.revisingSeq).toBeNull();
-      expect(store.activeRevision).not.toBeNull();
-      expect(store.activeRevision?.seq).toBe(1);
-      expect(store.activeRevision?.instruction).toBe("核对投资估算与合规要件");
-      expect(store.activeRevision?.revisedText).toContain("修订后包含深化合规");
-
-      // 采纳修订
-      await store.applyRevision(BASE_URL, 1);
       expect(store.chapters[1]).toContain("修订后包含深化合规与投资估算的内容...");
-      expect(store.activeRevision).toBeNull();
     });
 
     it("V2-T24: runFullBookReview 直接以指定模式执行全书审阅并维护真实耗时秒数", async () => {

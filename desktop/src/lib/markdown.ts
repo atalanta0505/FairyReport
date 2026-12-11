@@ -947,6 +947,18 @@ export function markdownToHtml(
 export const renderMarkdown = markdownToHtml;
 
 /**
+ * 还原行内引用标签 HTML 并剥离审阅高亮 <mark> 包装
+ */
+function stripRefAndHighlightHtml(html: string): string {
+  let out = html;
+  out = out.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?(【[^】]+】)<\/span>/gi, "$1");
+  out = out.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?(\[Z[^\]]*\])<\/span>/gi, "$1");
+  out = out.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?([^<]+)<\/span>/gi, "$1");
+  out = out.replace(/<mark[^>]*class="[^"]*review-issue-highlight[^"]*"[^>]*>([\s\S]*?)<\/mark>/gi, "$1");
+  return out;
+}
+
+/**
  * 将 HTML 还原转换回标准 Markdown 格式
  * 用于 contenteditable 编辑后同步回 Markdown 数据源
  */
@@ -973,13 +985,8 @@ export function htmlToMarkdown(html: string): string {
     }
   );
 
-  // 1. 来源引用语义化标签还原：<span class="inline-ref-tag type-material" data-ref-type="material" data-ref-title="...">【源:...】</span> -> 【源:...】
-  text = text.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?(【[^】]+】)<\/span>/gi, "$1");
-  text = text.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?(\[Z[^\]]*\])<\/span>/gi, "$1");
-  text = text.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?([^<]+)<\/span>/gi, "$1");
-
-  // 2. 剥离审阅高亮标记 <mark class="review-issue-highlight ...">...</mark>
-  text = text.replace(/<mark[^>]*class="[^"]*review-issue-highlight[^"]*"[^>]*>([\s\S]*?)<\/mark>/gi, "$1");
+  // 1-2. 还原来源引用标签并剥离审阅高亮标记
+  text = stripRefAndHighlightHtml(text);
 
   // 3. 表格转换 <table>...</table> -> Markdown 表格
   text = text.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (_match, tableContent: string) => {
@@ -1081,15 +1088,7 @@ export function htmlToMarkdown(html: string): string {
  * 转换内联 HTML 标签为 Markdown 内联语法并还原实体
  */
 function cleanInlineHtml(html: string): string {
-  let str = html;
-
-  // 来源引用语义化标签还原
-  str = str.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?(【[^】]+】)<\/span>/gi, "$1");
-  str = str.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?(\[Z[^\]]*\])<\/span>/gi, "$1");
-  str = str.replace(/<span[^>]*class="[^"]*(?:inline-ref-tag|ref-badge)[^"]*"[^>]*>(?:🏷️\s*)?([^<]+)<\/span>/gi, "$1");
-
-  // 剥离审阅高亮
-  str = str.replace(/<mark[^>]*class="[^"]*review-issue-highlight[^"]*"[^>]*>([\s\S]*?)<\/mark>/gi, "$1");
+  let str = stripRefAndHighlightHtml(html);
 
   // 换行标签替换为换行符
   str = str.replace(/<br\s*\/?>/gi, "\n");

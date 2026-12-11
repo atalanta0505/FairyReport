@@ -10,7 +10,13 @@ import {
   type ReferenceItem,
   type SubHeading,
 } from "../lib/markdown";
-import * as engineApi from "../lib/engineApi";
+import {
+  buildLlmConfigFromSettings,
+  focusRefCardInDrawer,
+  locateRefTagInCanvas,
+  openExternalWebUrl,
+  useActionMessage,
+} from "../lib/uiHelpers";
 import { useEngineStore } from "../stores/engine";
 import { useProjectStore } from "../stores/project";
 import { useSettingsStore } from "../stores/settings";
@@ -21,7 +27,7 @@ const engine = useEngineStore();
 const settings = useSettingsStore();
 const projectStore = useProjectStore();
 
-const actionMessage = ref<{ type: "success" | "error"; text: string } | null>(null);
+const { actionMessage, showMsg } = useActionMessage();
 const showHintSection = ref<boolean>(false);
 const showRefDrawer = ref<boolean>(false);
 const refFilterType = ref<"all" | "material" | "standard" | "web">("all");
@@ -43,15 +49,6 @@ function toggleChapterCollapse(seq: number, event?: MouseEvent) {
     event.stopPropagation();
   }
   collapsedChapters.value[seq] = !collapsedChapters.value[seq];
-}
-
-function showMsg(text: string, type: "success" | "error" = "success") {
-  actionMessage.value = { type, text };
-  setTimeout(() => {
-    if (actionMessage.value?.text === text) {
-      actionMessage.value = null;
-    }
-  }, 4000);
 }
 
 async function ensureStep3State() {
@@ -164,52 +161,12 @@ const currentChapterReferences = computed<ReferenceItem[]>(() => {
 
 function openRefDrawerAndFocusCard(refTitle: string, refType?: "material" | "standard" | "web" | "all") {
   showRefDrawer.value = true;
-  if (refType && refType !== "all") {
-    refFilterType.value = refType;
-  } else {
-    refFilterType.value = "all";
-  }
-  nextTick(() => {
-    const allCards = document.querySelectorAll(".ref-drawer-panel .ref-card-item");
-    let targetCard: HTMLElement | null = null;
-    for (const card of allCards) {
-      const cardTitle = card.getAttribute("data-ref-title");
-      if (cardTitle === refTitle || (cardTitle && refTitle && (cardTitle.includes(refTitle) || refTitle.includes(cardTitle)))) {
-        targetCard = card as HTMLElement;
-        break;
-      }
-    }
-    if (targetCard) {
-      targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      targetCard.classList.remove("ref-card-pulse");
-      void targetCard.offsetWidth;
-      targetCard.classList.add("ref-card-pulse");
-      setTimeout(() => {
-        targetCard?.classList.remove("ref-card-pulse");
-      }, 2000);
-    }
-  });
+  refFilterType.value = refType && refType !== "all" ? refType : "all";
+  focusRefCardInDrawer(refTitle);
 }
 
 function locateRefInCanvas(title: string) {
-  if (!editorCanvasRef.value) return;
-  const tags = editorCanvasRef.value.querySelectorAll(".inline-ref-tag");
-  let targetTag: HTMLElement | null = null;
-  for (const tag of tags) {
-    const t = tag.getAttribute("data-ref-title");
-    if (t === title || (t && title && (t.includes(title) || title.includes(t)))) {
-      targetTag = tag as HTMLElement;
-      break;
-    }
-  }
-  if (targetTag) {
-    targetTag.scrollIntoView({ behavior: "smooth", block: "center" });
-    targetTag.classList.remove("inline-ref-pulse");
-    void targetTag.offsetWidth;
-    targetTag.classList.add("inline-ref-pulse");
-    setTimeout(() => {
-      targetTag?.classList.remove("inline-ref-pulse");
-    }, 2000);
+  if (locateRefTagInCanvas(editorCanvasRef.value, title)) {
     showMsg(`已定位到正文引用位置：「${title}」`, "success");
   } else {
     showMsg(`未在当前正文视口中找到「${title}」引用标记`, "error");
@@ -217,24 +174,9 @@ function locateRefInCanvas(title: string) {
 }
 
 async function handleOpenWebUrl(url?: string) {
-  if (!url) {
+  await openExternalWebUrl(engine.baseUrl, url, () => {
     showMsg("暂无对应的有效网页链接", "error");
-    return;
-  }
-  try {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } catch {
-    try {
-      if (engine.baseUrl) {
-        await engineApi.openWebUrl(engine.baseUrl, url);
-      } else {
-        window.open(url, "_blank");
-      }
-    } catch {
-      window.open(url, "_blank");
-    }
-  }
+  });
 }
 
 function handleEditorCanvasClick(e: MouseEvent) {
@@ -310,14 +252,7 @@ const isCurrentChapterWriting = computed(() => {
 });
 
 const isWritingActive = computed(() => {
-  return (
-    projectStore.isWritingAnyChapter ||
-    isCurrentChapterWriting.value ||
-    projectStore.batchWriting ||
-    projectStore.currentWritingSeq !== null ||
-    projectStore.writingProgress !== null ||
-    Object.values(projectStore.chapterStatuses).some((s) => s === "writing")
-  );
+  return projectStore.isWritingAnyChapter || isCurrentChapterWriting.value;
 });
 
 const isThinkingStage = computed(() => {
@@ -442,14 +377,7 @@ async function handleSubHeadingClick(seq: number, headingId: string, event: Mous
 }
 
 function getLLMConfig() {
-  if (!settings.llmKey) {
-    throw new Error("请先在右上角「设置」中配置 LLM API Key");
-  }
-  return {
-    api_key: settings.llmKey,
-    base_url: settings.llmBaseUrl || "https://api.deepseek.com",
-    model: settings.llmModel || "deepseek-flash",
-  };
+  return buildLlmConfigFromSettings(settings);
 }
 
 async function handleWriteSingleChapter(seq?: number) {
