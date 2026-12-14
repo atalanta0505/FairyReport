@@ -12,7 +12,7 @@
 
 ### 方式 A：零 Python 环境直接使用 Windows 绿色便携包（推荐普通办公与咨询用户）
 
-从 [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) 或国内网盘下载并解压 `FairyReport-Local-v1.6.6-Windows-x64.zip` 至任意本地目录（例如 `D:/Tools/FairyReport`），无需安装 Python 或任何依赖。包内 `fairyreport-engine.exe` 已内置完整 MCP Server、离线中文向量模型与 15 类标准模板。
+从 [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.7.0) 或国内网盘下载并解压 `FairyReport-Local-v1.7.0-Windows-x64.zip` 至任意本地目录（例如 `D:/Tools/FairyReport`），无需安装 Python 或任何依赖。包内 `fairyreport-engine.exe` 已内置完整 MCP Server、离线中文向量模型与 15 类标准模板。
 
 > **便携数据互通**：便携包自带 `.portable` 标记，通过 MCP 写入的项目资料与导出的 `.docx` 自动保存在 `<解压目录>/data/`，与 `FairyReport.exe` 桌面工作台数据共享（亦可通过 `ENGINE_DATA_DIR` 环境变量自定义目录）。
 
@@ -160,9 +160,9 @@ python -m engine.mcp_server --transport streamable-http --port 8002
 | `list_report_templates` | 查看支持的全部 15 类专业报告名称、总字数上限与推荐写作顺序 | 无参数 |
 | `get_report_blueprint` | 获取指定报告类型的权威标准章节骨架（`outline_md`）、单章配额及三线表规范 | `report_type`（如 `"可行性研究报告"`） |
 | `ingest_project_materials` | 将本地 `.pdf` / `.docx` / `.xlsx` / `.txt` / `.md` 底稿切片并向量入库（需便携包或 `[rag]` 扩展） | `project`、`file_paths`（支持传单个文件或整个文件夹路径） |
-| `retrieve_report_evidence` | 执行多源证据检索（本地底稿 `【源:...】` + 免 Key 权威联网 `【网:...】`，支持扩展标准库 `【标:...】`） | `query`、`project`、`chapter_title`、`report_type` |
+| `retrieve_report_evidence` | 执行多源证据检索（本地底稿 `【源:...】` + 可选权威联网 `【网:...】`，默认关闭联网保护涉密底稿，传 `include_web=true` 按需开启；支持扩展标准库 `【标:...】`） | `query`、`project`、`chapter_title`、`report_type`、`include_web` |
 | `verify_report_consistency` | 跨章节核验总投资、用地面积、建筑面积、建设工期、FIRR、营业收入自洽性（自动换算亿元/万元、公顷/亩、年/月） | `chapters`（如 `{"1": "# 第一章...", "7": "# 第七章..."}`） |
-| `export_consulting_docx` | 将各章 Markdown 一键编译为带封面、目录、标准三线表、标题防粘连与 GB/T 7714 参考文献的 `.docx` | `chapters`、`title`、`project`、`report_type`、`author_org` |
-| `draft_chapter_with_engine` | *(可选)* 当 `.env` 配有 `DEEPSEEK_API_KEY` 时，将超长单章卸载给本地引擎后台生成 | `report_type`、`outline_md`、`chapter_seq`、`chapter_title`、`topic` |
+| `export_consulting_docx` | 将各章 Markdown 一键编译为带封面、目录、标准三线表、标题防粘连与 GB/T 7714 参考文献的 `.docx`（输出严格限定于 `ENGINE_DATA_DIR/exports/` 目录内，防止路径穿越） | `chapters`、`title`、`project`、`report_type`、`author_org` |
+| `draft_chapter_with_engine` | *(可选)* 当环境变量或 `.env` 配有 `LLM_API_KEY`（兼容 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`）时，将超长单章卸载给本地引擎后台生成 | `report_type`、`outline_md`、`chapter_seq`、`chapter_title`、`topic`、`include_web` |
 
 </details>

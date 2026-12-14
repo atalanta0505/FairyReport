@@ -26,7 +26,15 @@ const emit = defineEmits<{
 
 <template>
   <transition name="drawer-fade">
-    <div v-if="open" class="ref-drawer-overlay" @click="emit('close')">
+    <div
+      v-if="open"
+      class="ref-drawer-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="投资项目编制规范专家诊断总台账"
+      @click="emit('close')"
+      @keydown.esc="emit('close')"
+    >
       <div class="ref-drawer-panel diagnostic-drawer-panel" @click.stop>
         <div class="drawer-header">
           <div class="drawer-title-box">
@@ -36,7 +44,12 @@ const emit = defineEmits<{
               {{ allIssues.length }} 项建议</span
             >
           </div>
-          <button class="drawer-close-btn" @click="emit('close')">✕</button>
+          <button
+            type="button"
+            class="drawer-close-btn"
+            aria-label="关闭诊断台账抽屉"
+            @click="emit('close')"
+          >✕</button>
         </div>
 
         <div class="drawer-scope-tabs">

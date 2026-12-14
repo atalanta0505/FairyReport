@@ -8,13 +8,13 @@
     "source": "github"
   },
   "version_detail": {
-    "version": "1.0.0"
+    "version": "1.7.0"
   },
   "packages": [
     {
       "registry_name": "pypi",
       "name": "fairyreport-mcp",
-      "version": "1.0.0",
+      "version": "1.7.0",
       "runtime_hint": "uvx",
       "environment_variables": [
         {
@@ -23,10 +23,20 @@
           "is_required": false
         },
         {
-          "name": "DEEPSEEK_API_KEY",
-          "description": "Optional LLM API key if using the autonomous engine chapter drafting tool; not required for the 6 core Host-LLM tools.",
+          "name": "LLM_API_KEY",
+          "description": "Optional vendor-neutral LLM API key (or legacy DEEPSEEK_API_KEY / OPENAI_API_KEY, also readable from .env) if using the autonomous engine chapter drafting tool; not required for the 6 core Host-LLM tools.",
           "is_required": false,
           "is_secret": true
+        },
+        {
+          "name": "LLM_BASE_URL",
+          "description": "Optional OpenAI-compatible or Anthropic base URL for draft_chapter_with_engine (defaults to https://api.deepseek.com/v1).",
+          "is_required": false
+        },
+        {
+          "name": "LLM_MODEL",
+          "description": "Optional model ID for draft_chapter_with_engine (defaults to deepseek-chat).",
+          "is_required": false
         }
       ]
     }

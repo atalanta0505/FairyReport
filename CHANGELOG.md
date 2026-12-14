@@ -1,5 +1,23 @@
 # 更新记录
 
+## v1.7.0 — 2026-12-14
+
+- **全面安全基线加固（本地引擎 + Tauri 壳层 + 前端防 XSS）**：
+  - 桌面端内置严格安全头（CSP 去除 `unsafe-inline` 脚本放行）与最小权限 Tauri capabilities；前端 Markdown/Mermaid 渲染路径全面清理潜在 XSS 注入向量与 SVG 样式注入；
+  - 本地引擎启用 `TrustedHostMiddleware`（防 DNS Rebinding）、前置跨站 Origin 拦截（防 CSRF）与会话级随机 `ENGINE_AUTH_TOKEN` 鉴权，并严格限制所有上传、目录扫描、打开外链与 MCP 导出（`export_consulting_docx` 锁定于 `ENGINE_DATA_DIR/exports/`）的路径越界、UNC 共享路径、符号链接穿越与压缩包体积上限；
+  - 桌面端（含安装版与便携版）持久化 `llmKey` 改为 **Windows DPAPI**（`CryptProtectData` / `CryptUnprotectData`）加密落盘，拒绝明文写入；跨机或跨用户解密失败时安全清空内存密钥并在设置页醒目提醒重新录入。
+- **隐私优先的默认离线策略与通用 BYOK 开放模型生态**：
+  - 联网检索改为 **默认关闭（`include_web=False`）**，可在桌面端设置页或 MCP 工具参数中按需显式开启；开启联网时自动清洗外发查询词中的涉密项目名称与企业实体标识；
+  - 设置页升级为 **开放通用 BYOK 目录**（内置 17 家国内外主流平台及本地推理服务：DeepSeek、阿里通义千问、智谱 BigModel、月之暗面 Kimi、火山引擎方舟、硅基流动、腾讯混元、百度千帆、MiniMax、OpenAI、Anthropic Claude、Google Gemini、xAI Grok、OpenRouter、Ollama、LM Studio / vLLM 及自定义网关），默认模型对齐官方 `deepseek-chat`，支持一键拉取 `/models`、任意自定义模型 ID 与本地免 Key 推理；
+  - 本地引擎与 MCP Server 正式支持通过 `.env` 文件读取 `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL`（向后兼容 `DEEPSEEK_*` 与 `OPENAI_*`）。
+- **数据完整性、核心写作 / 核验 / OOXML 导出与桌面端体验修复**：
+  - SQLite 启用 WAL 模式与 `busy_timeout`，ChromaDB 向量缓存加并发锁并妥善释放 Windows 文件句柄，项目大纲 / 章节 / 审阅 JSON 改用原子临时文件 + `fsync` + 原子替换写入（损坏文件自动备份 `.corrupt.<ts>`）；
+  - 修复 Markdown 分块代码块 `#` 误切与跨块表头丢失、自洽核验用地单位换算与税前/税后 FIRR 混淆、专家审阅 fail-closed 解析与 ReDoS 风险、`||` 空单元格粘连及工程标题误拆；修复 `docx_builder.py` XML 非法控制字符与 8 处 ECMA-376 OOXML 子元素顺序问题；
+  - Tauri 桌面端启用单实例保护（`tauri-plugin-single-instance`）、Windows `BCryptGenRandom` CSPRNG 令牌、Windows Job Object 进程树绑定防僵尸引擎、5 MB 滚动日志与引擎标准错误捕获；修复前端多张 Mermaid 流程图 `<defs>` ID 冲突、切页丢失流式状态、竞态防抖与诊断严重度徽标映射。
+- **全栈依赖升级、模板元数据补齐与自动化测试扩充**：
+  - 升级前端核心工具链至 `Vue 3.5.47`、`Pinia 4.1`、`Vite 8.4`、`Vitest 5.1`、`vue-tsc 3.4`、`@tauri-apps/* 2.13`（`npm audit` 零高危/中危漏洞），新增基于 `happy-dom` + `@vue/test-utils` 的真实 Vue DOM 组件集成测试；后端同步升级依赖下限至 `fastapi>=0.132.0`、`setuptools>=77.0.3` 并提供 `requirements-engine.lock`；
+  - 补齐全部 15 类内置模板的 `total_words_max`、`per_chapter_max` 与分章 `word_budget` 配额；加固 CI 发布流水线（GitHub Actions 全量 40 位 SHA 锁定、前置全量验证门禁、`SHA256SUMS.txt` 与 SLSA 构建溯源证明）。
+
 ## v1.6.6 — 2026-12-10
 
 - **修复跨章方案锁定未定义变量阻断 Bug（[#3](https://github.com/atalanta0505/FairyReport/issues/3)）**：修复《可行性研究报告》《初步可行性研究报告》等含多方案比选小节的模板在完成前序比选章后，撰写后续章节时报 `name 'ch_pattern' is not defined` 的问题；统一对齐 `outline.py` 章边界解析单一事实源，并新增覆盖全部 15 类内置模板全书顺序逐章构建回归测试与全仓编译期 `symtable` 未定义符号守卫测试。

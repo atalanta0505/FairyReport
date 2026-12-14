@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "fairyreport-desktop"
-version = "1.0.0"
+version = "1.7.0"
 dependencies = [
  "serde",
  "tauri",

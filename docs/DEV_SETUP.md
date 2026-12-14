@@ -1,229 +1,140 @@
-# FairyReport 新电脑开发环境配置与接续开发指引 (Windows)
+# FairyReport 开发环境配置与接续开发指引 (Windows · v1.7.0)
 
-本文档面向需要在全新的 Windows 电脑上接续开发 FairyReport（基于 **FastAPI + Vue 3 + Tauri 2 + 三源 RAG**）的开发者。按照本指南，即使新电脑完全没有配置过开发环境，也能在 15~30 分钟内完成全套依赖搭建并跑通调试。
-
----
-
-## 目录
-- [一、 整体架构与开发栈速览](#一-整体架构与开发栈速览)
-- [二、 新电脑前置工具安装（三大基础环境）](#二-新电脑前置工具安装三大基础环境)
-  - [1. 安装 Python 3.11（后端环境）](#1-安装-python-311后端环境)
-  - [2. 安装 Node.js 20 与 pnpm（前端环境）](#2-安装-nodejs-20-与-pnpm前端环境)
-  - [3. 安装 C++ 构建工具与 Rust（桌面端环境，可选）](#3-安装-c-构建工具与-rust桌面端环境可选)
-  - [4. 安装 Git 与 VS Code（开发工具）](#4-安装-git-与-vs-code开发工具)
-- [三、 解压项目与一键安装依赖](#三-解压项目与一键安装依赖)
-  - [1. 解压项目源码包](#1-解压项目源码包)
-  - [2. 配置 Python 虚拟环境与依赖](#2-配置-python-虚拟环境与依赖)
-  - [3. 安装前端依赖](#3-安装前端依赖)
-  - [4. 配置个人 API 密钥（.env）](#4-配置个人-api-密钥env)
-- [四、 两种开发调试工作流（推荐从工作流 1 开始）](#四-两种开发调试工作流推荐从工作流-1-开始)
-  - [工作流 1：轻量浏览器极速联调（无需编译 Rust，推荐日常开发）](#工作流-1轻量浏览器极速联调无需编译-rust推荐日常开发)
-  - [工作流 2：全量桌面端联调（Tauri 原生桌面窗口）](#工作流-2全量桌面端联调tauri-原生桌面窗口)
-- [五、 全量单元测试回归与验证](#五-全量单元测试回归与验证)
-- [六、 常见开发问题排查 (FAQ)](#六-常见开发问题排查-faq)
+本文档面向需要在 Windows 电脑上克隆或接续开发 **FairyReport v1.7.0**（基于 **FastAPI + Vue 3 + Pinia + Tauri 2 + 本地三源 RAG + MCP Server**）的开发者。按照本指南可在 15~30 分钟内完成全套依赖搭建并跑通调试与全量验证门禁。
 
 ---
 
 ## 一、 整体架构与开发栈速览
 
-FairyReport 项目由两大核心系统组成：
-1. **独立智能计算引擎（后端 `engine/`）**：
-   - 技术栈：Python 3.10+、FastAPI、Pydantic、fastembed、chromadb、python-docx、openpyxl；
-   - 职责：多源工程资料解析与向量化、行业规程检索、大纲与章节流式撰写、内容审阅与一致性核验、15 类出版级 Word/Markdown 导出。
-2. **桌面客户端 / Web 前端（前端 `desktop/`）**：
-   - 技术栈：Vue 3 + TypeScript + Vite + Pinia + TailwindCSS；
-   - 外壳：Tauri 2 (Rust)，跨平台 WebView2 桌面容器。
+FairyReport 由两大核心子系统组成：
+
+1. **本地智能计算引擎与 MCP Server（`engine/`）**：
+   - 技术栈：Python 3.10+（推荐 3.11 / 3.14）、FastAPI (`>=0.132.0`)、Pydantic Settings (`.env` 支持)、SQLAlchemy 2（SQLite WAL）、FastEmbed（`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`）、ChromaDB、`python-docx`、`openpyxl`、官方 MCP SDK；
+   - 职责：多格式工程底稿解析与向量入库、本地规程与可选联网 RAG 检索、大纲与章节流式撰写、跨章节自洽性核验、出版级 Word / Markdown 导出及标准 MCP 工具链。
+2. **桌面客户端与 Web 前端（`desktop/`）**：
+   - 技术栈：Vue 3.5 + TypeScript 5.9 + Vite 8 + Pinia 4 + Vitest 5（含 `happy-dom` + `@vue/test-utils` 组件测试）+ 原生 CSS；
+   - 桌面壳层：Tauri 2 (Rust)，内置单实例锁、Windows Job Object 引擎生命周期托管、Windows DPAPI API Key 加密落盘与 CSPRNG 会话令牌。
 
 ---
 
-## 二、 新电脑前置工具安装（三大基础环境）
+## 二、 前置工具安装
 
-### 1. 安装 Python 3.11（后端环境）
-1. 访问官网下载：[Python 3.11.x Windows Installer (64-bit)](https://www.python.org/downloads/windows/)；
-2. **⚠️ 关键步骤**：双击运行安装包时，**务必勾选底部的「Add python.exe to PATH」**，然后点击「Install Now」；
-3. 打开 PowerShell，验证安装：
-   ```powershell
-   python --version   # 显示 Python 3.11.x
-   pip --version
-   ```
+### 1. Python 3.11+（后端环境）
+1. 安装 [Python 3.11+ Windows Installer (64-bit)](https://www.python.org/downloads/windows/)，安装时务必勾选 **Add python.exe to PATH**；
+2. 验证：`python --version`、`python -m pip --version`。
 
-### 2. 安装 Node.js 20 与 pnpm（前端环境）
-1. 访问官网下载：[Node.js 20 LTS (Windows Installer)](https://nodejs.org/zh-cn/download)；
-2. 运行安装包，一路默认点击「Next」安装完成；
-3. 打开 PowerShell，配置国内 npm 镜像源并安装 `pnpm`：
-   ```powershell
-   # 安装 pnpm
-   npm install -g pnpm
+### 2. Node.js 22 LTS 与 npm（前端环境）
+1. 安装 [Node.js 22+ LTS (Windows Installer)](https://nodejs.org/zh-cn/download)（本项目 `desktop/` 使用标准 `npm` 与 `desktop/package-lock.json`，**无需安装 pnpm**）；
+2. 验证：`node -v`（要求 `>= 22.12.0`）、`npm -v`。
 
-   # 配置 pnpm 淘宝镜像加速（国内开发推荐）
-   pnpm config set registry https://registry.npmmirror.com
-   ```
-4. 验证安装：
-   ```powershell
-   node -v    # 显示 v20.x.x
-   pnpm -v    # 显示 9.x.x
-   ```
+### 3. Visual Studio C++ 构建工具与 Rust（桌面端环境，可选）
+> 若仅开发后端逻辑、前端界面或 Word 导出，可跳过本节直接使用下方「工作流 1（浏览器联调）」。修改 `desktop/src-tauri/` 或打包 Windows `.exe` 时需安装本节工具。
 
-### 3. 安装 C++ 构建工具与 Rust（桌面端环境，可选）
-> **💡 建议**：如果您仅需要修改前后端业务逻辑、页面 UI、Prompt 或导出算法，**可以暂时跳过本节**，直接使用 [工作流 1（浏览器联调）](#工作流-1轻量浏览器极速联调无需编译-rust推荐日常开发) 即可流畅开发！  
-> 只有当您需要修改 `desktop/src-tauri/` 下的 Rust 代码，或需要本地打包生成 Windows `.exe` 时，才需要安装本节环境。
-
-1. **安装 Visual Studio C++ 构建工具**：
-   - 下载 [Visual Studio 构建工具 (Build Tools)](https://visualstudio.microsoft.com/zh-hans/visual-cpp-build-tools/)；
-   - 运行安装程序，勾选 **「使用 C++ 的桌面开发」**，右侧保持默认，点击右下角安装。
-2. **安装 Rust**：
-   - 访问 [Rust 官网](https://www.rust-lang.org/zh-CN/tools/install) 下载 `rustup-init.exe` 并运行；
-   - 出现选项提示时输入 `1`（默认安装），按回车完成安装；
-   - 验证：关闭并重新打开 PowerShell，执行 `rustc --version` 与 `cargo --version`。
-
-### 4. 安装 Git 与 VS Code（开发工具）
-1. 安装 [Git for Windows](https://git-scm.com/download/win)；
-2. 安装 [Visual Studio Code](https://code.visualstudio.com/)；
-3. 在 VS Code 中推荐安装以下插件：
-   - **Vue - Official** (Volar，Vue 语法高亮与智能提示)
-   - **Python** (微软官方 Python 插件)
-   - **Tailwind CSS IntelliSense**
-   - **rust-analyzer** (若涉及 Rust 开发)
+1. 安装 [Visual Studio Build Tools](https://visualstudio.microsoft.com/zh-hans/visual-cpp-build-tools/)，勾选 **「使用 C++ 的桌面开发」**；
+2. 安装 [Rust (`rustup-init.exe`)](https://www.rust-lang.org/zh-CN/tools/install)，完成后执行 `rustc --version` 与 `cargo --version` 验证。
 
 ---
 
-## 三、 解压项目与一键安装依赖
+## 三、 获取源码与安装依赖
 
-### 1. 解压项目源码包
-将 `FairyReport-Dev-Source-v1.6.6.zip` 解压至工作磁盘（建议放在无中文、无空格的路径，如 `D:\Repo\FairyReport_lite` 或 `C:\Projects\FairyReport_lite`）。
-
-在 VS Code 中点击菜单「文件」->「打开文件夹」，选择该根目录。
-
-### 2. 配置 Python 虚拟环境与依赖
-在项目根目录下打开终端（PowerShell）：
-
+### 1. 克隆仓库并安装 Python 依赖
 ```powershell
-# 1. 创建虚拟环境 (名为 venv)
-python -m venv venv
+git clone https://github.com/atalanta0505/FairyReport.git
+cd FairyReport
 
-# 2. 激活虚拟环境
-# 若提示脚本执行策略受限，先执行: Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-.\venv\Scripts\Activate.ps1
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 
-# 3. 安装 Python 核心依赖（使用清华源加速）
-pip install --upgrade pip
+python -m pip install --upgrade pip
 pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
+*(说明：如需精确复现本版验证通过的后端依赖版本，可参考仓库根目录的 `requirements-engine.lock`。)*
 
-> **🎉 免下载福利**：源码包中的 `data/fastembed_models` 已经为您预置好了中文向量嵌入模型（`BAAI/bge-small-zh-v1.5`，约 240MB）。首次运行和资料向量化时系统会自动加载本地离线模型，**彻底避免了因为国内无法连通 HuggingFace 导致模型下载失败的困扰**！
+> **离线向量模型说明**：引擎默认使用 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` 多语言语义向量模型，优先从 `data/fastembed_models/` 离线加载（如缺失则自动按 `HF_ENDPOINT` 拉取，或可在无 AVX2 / 缺少 VC++ 运行库环境下无损降级至纯 Python 词汇哈希嵌入器）。
 
-### 3. 安装前端依赖
-在终端中进入前端目录 `desktop` 安装 node 依赖：
-
+### 2. 安装前端依赖
 ```powershell
 cd desktop
-pnpm install
+npm ci
 cd ..
 ```
-*(耗时约 30 秒至 1 分钟，自动下载安装 Vite、Vue、Pinia、Element 等前端核心库)*
 
-### 4. 配置个人 API 密钥（.env）
-在项目根目录下，复制模板生成 `.env` 文件：
-
+### 3. 配置个人环境变量（`.env`，可选）
+桌面工作台可在 UI「设置」页直接选择 17 家供应商并配置 API Key（经 Windows DPAPI 加密落盘）。若需调试 MCP `draft_chapter_with_engine` 或覆盖数据目录，可复制 `.env.example` 生成本地 `.env`：
 ```powershell
 Copy-Item .env.example .env
 ```
-用 VS Code 打开 `.env`，填入您自己的 DeepSeek API 密钥：
+在 `.env` 中配置通用 BYOK 环境变量（支持任意 OpenAI 兼容或 Anthropic 原生接口，同时向后兼容 `DEEPSEEK_*` / `OPENAI_*`）：
 ```ini
-DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxx
+LLM_API_KEY=sk-your-api-key-here
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_MODEL=deepseek-chat
 ```
-*(注：`.env` 文件已被 `.gitignore` 排除，保证您的密钥绝不会被误提交)*
+*(注：`.env` 已被 `.gitignore` 严格排除，切勿提交或打印密钥。)*
 
 ---
 
-## 四、 两种开发调试工作流（推荐从工作流 1 开始）
+## 四、 两种开发调试工作流
 
-### 工作流 1：轻量浏览器极速联调（无需编译 Rust，推荐日常开发）
-本项目已完成深度前后端解耦与浏览器自适应，日常开发 95% 的业务（UI 调整、流式撰写、审阅核验、Word 导出、向量检索）都可以直接在浏览器中秒级热重载调试！
-
-1. **终端 1（启动后端计算引擎）**：
+### 工作流 1：轻量浏览器热重载联调（推荐日常开发）
+1. **终端 1（启动本地计算引擎）**：
    ```powershell
-   # 确保在项目根目录，已激活 venv
    python -m engine.app.main --host 127.0.0.1 --port 8001
    ```
-   *(服务启动后监听 `http://127.0.0.1:8001`，修改 Python 代码后保存立即生效)*
-
-2. **终端 2（启动前端 Vite 开发服务器）**：
+2. **终端 2（启动 Vite 8 前端开发服务器，监听端口 `1420`）**：
    ```powershell
    cd desktop
-   pnpm dev
+   npm run dev
    ```
-   *(启动后终端输出 `http://localhost:5173/`)*
+3. 打开浏览器访问 `http://localhost:1420/`，即可直接体验与调试全部五步工作流。
 
-3. **开发使用**：
-   在 Edge 或 Chrome 中打开 `http://localhost:5173/`：
-   - 启动后无需注册登录，直接进入五步编制工作台；
-   - 系统会自动检测并直连本机的 `8001` 引擎；
-   - 支持浏览器直接选择/拖拽导入本地 Word/PDF/Excel 资料、生成大纲、流式撰写章节、审阅修改以及一键导出下载出版级 Word 报告！
+### 工作流 2：Tauri 2 原生桌面端联调
+```powershell
+cd desktop
+npm run tauri dev
+```
+Tauri 会自动启动 Vite（`http://localhost:1420`）、编译 Rust 壳层并拉起原生桌面窗口。
 
 ---
 
-### 工作流 2：全量桌面端联调（Tauri 原生桌面窗口）
-如果您需要调试原生桌面特性（窗口管理、底层进程拉起、离线便携模式）：
+## 五、 全量验证门禁与自动化测试
 
-1. 确保已按前述步骤安装好 **Visual Studio C++ 构建工具** 与 **Rust**；
-2. 在终端进入 `desktop` 目录：
-   ```powershell
-   cd desktop
-   pnpm tauri dev
-   ```
-3. Tauri 将自动编译 Rust 桌面启动器，并拉起包含原生桌面菜单和独立窗口的 FairyReport 桌面应用程序。
+提交前请运行仓库内置的一键全量验证门禁（包含前端单测与 Vue DOM 组件测试、TypeScript 类型检查、Vite 生产构建、后端与 MCP 全量 Pytest、Rust `cargo check`）：
 
----
+```powershell
+# 全量 5 项门禁
+powershell -NoProfile -File scripts\verify.ps1
 
-## 五、 全量单元测试回归与验证
+# 快速模式（跳过 Vite 生产构建）
+powershell -NoProfile -File scripts\verify.ps1 -Fast
 
-在提交任何修改前，请运行测试套件验证系统完整性：
+# 附加检查：Rust 单元测试 + Clippy 零告警 + 版本号与指南同步检查
+Push-Location desktop\src-tauri; cargo test; cargo clippy --all-targets -- -D warnings; Pop-Location
+python scripts\check_guides.py
+```
 
-1. **后端全量测试（166 项自动化测试）**：
-   ```powershell
-   # 根目录下执行
-   python -m pytest
-   ```
-   *期望结果：166 passed 全部通过*
-
-2. **前端单元测试（196 项 Vitest 测试）**：
-   ```powershell
-   cd desktop
-   pnpm test
-   ```
-   *期望结果：196 passed 全部通过*
+当前 v1.7.0 自动化测试基线：
+- **后端 & MCP (`python -m pytest engine/tests`)**：225+ 项测试；
+- **前端 & Vue DOM 组件 (`npm --prefix desktop run test`)**：201+ 项 Vitest 测试（含 `happy-dom` + `@vue/test-utils`）；
+- **Rust Tauri 壳层 (`cargo test`)**：6 项核心单测（DPAPI、CSPRNG、原子写入、便携模式探测）。
 
 ---
 
-## 六、 常见开发问题排查 (FAQ)
+## 六、 本地打包 Windows 绿色便携版
 
-### Q1: 运行 `Activate.ps1` 报错：系统禁止运行脚本？
-- **原因**：Windows 默认 PowerShell 执行策略阻止未签名脚本。
-- **解决**：在 PowerShell 中执行命令解除限制：
-  ```powershell
-  Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-  ```
-  然后重新执行 `.\venv\Scripts\Activate.ps1`。
+```powershell
+# 1. 编译后端独立 sidecar EXE（自动校验构建机 VC++ >= 14.40 运行库）
+python scripts/build_engine.py
 
-### Q2: `pnpm install` 报错或依赖下载卡住？
-- **解决**：配置淘宝镜像并清理缓存：
-  ```powershell
-  pnpm config set registry https://registry.npmmirror.com
-  pnpm install
-  ```
+# 2. 编译 Tauri Release 桌面端
+npm --prefix desktop run tauri build
 
-### Q3: 运行 `pnpm tauri dev` 提示找不到 `link.exe` 或 C++ 依赖？
-- **原因**：尚未安装 Visual Studio C++ 构建工具。
-- **解决**：打开 Visual Studio Installer，确认已勾选并安装「使用 C++ 的桌面开发」工作负荷；安装后重启终端即可。
+# 3. 校验版本号并导出指南 Word 文档
+python scripts/check_guides.py
+python scripts/export_beginner_guide_docx.py
+python scripts/export_user_guide_docx.py
 
-### Q4: 如何生成供同事直接使用的绿色便携版 EXE 安装包？
-- **解决**：执行项目内置的自动化打包脚本：
-  ```powershell
-  # 1. 编译后端独立 EXE
-  python scripts/build_engine.py
-  # 2. 编译并打包绿色便携 ZIP
-  cd desktop && pnpm tauri build && cd ..
-  python scripts/pack_portable.py
-  ```
-  产物将自动生成在 `dist/` 目录下。
+# 4. 打包绿色便携 ZIP 与 SHA256SUMS.txt（严格校验离线向量模型与 15 套模板完整性）
+python scripts/pack_portable.py
+```
+产物输出至 `dist/FairyReport-Local-v1.7.0-Windows-x64.zip` 与 `dist/SHA256SUMS.txt`。

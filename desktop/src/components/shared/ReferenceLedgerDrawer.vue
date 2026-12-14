@@ -43,7 +43,11 @@ const filteredReferences = computed(() => {
       v-if="open"
       class="ref-drawer-overlay"
       :class="{ 'is-fixed': fixedOverlay }"
+      role="dialog"
+      aria-modal="true"
+      aria-label="本章参考资料来源台账"
       @click="emit('close')"
+      @keydown.esc="emit('close')"
     >
       <div class="ref-drawer-panel" @click.stop>
         <div class="drawer-header">
@@ -51,7 +55,12 @@ const filteredReferences = computed(() => {
             <h4>📚 本章参考资料来源台账</h4>
             <span class="drawer-sub">第 {{ chapterSeq }} 章：{{ chapterTitle }}</span>
           </div>
-          <button class="drawer-close-btn" @click="emit('close')">✕</button>
+          <button
+            type="button"
+            class="drawer-close-btn"
+            aria-label="关闭参考资料台账抽屉"
+            @click="emit('close')"
+          >✕</button>
         </div>
 
         <div class="drawer-summary-grid">

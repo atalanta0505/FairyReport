@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { openExternalWebUrl } from "../lib/uiHelpers";
 import {
   assignGlobalRefNumbers,
@@ -170,6 +170,9 @@ let lastVerifiedFingerprint = "";
 
 // ── 触发自洽性核验 ──
 async function runContextVerification(manual = false) {
+  if (verifyingContext.value) {
+    return;
+  }
   if (!engine.baseUrl) {
     if (manual) showMsg("本地引擎未就绪，请等待引擎连接", "error");
     return;
@@ -218,12 +221,6 @@ async function runContextVerification(manual = false) {
     verifyingContext.value = false;
   }
 }
-
-onMounted(() => {
-  if (engine.baseUrl && projectStore.currentProject && writtenChaptersCount.value > 0) {
-    runContextVerification(false);
-  }
-});
 
 onUnmounted(() => {
   if (toastTimer) {
@@ -868,7 +865,15 @@ async function handleDownloadExport(filePath?: string) {
     </div>
 
     <!-- 冲突拦截确认模态框 -->
-    <div v-if="showConflictModal" class="modal-backdrop" @click.self="showConflictModal = false">
+    <div
+      v-if="showConflictModal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="跨章节数据矛盾确认"
+      @click.self="showConflictModal = false"
+      @keydown.esc="showConflictModal = false"
+    >
       <div class="modal-card">
         <div class="modal-header danger">
           <span class="modal-icon">⚠️</span>

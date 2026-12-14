@@ -12,9 +12,9 @@
 [![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-FairyReport-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.6.6-success.svg)](https://fairywords.com/download)
+[![Portable Release](https://img.shields.io/badge/Windows_Portable-v1.7.0-success.svg)](https://fairywords.com/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://fairywords.com/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 Official Website**](https://fairywords.com/) | [**📦 GitHub Releases**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.7.0) | [**📄 Sample Exported DOCX**](examples/demo_energy_storage_feasibility.docx) | [**🧩 ModelScope MCP**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 MCP Guide**](docs/MCP_GUIDE.md)
 
 </div>
 
@@ -49,7 +49,7 @@ Drafting 30,000–50,000 word consulting, engineering, and investment reports wi
 ## 🔌 Use as an MCP Server (Zero Extra API Key)
 
 ### Option A: Zero-Python Windows Portable Package
-Download and extract the Windows portable archive from [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6), then register `fairyreport-engine.exe` in your MCP client:
+Download and extract the Windows portable archive from [GitHub Releases](https://github.com/atalanta0505/FairyReport/releases/tag/v1.7.0), then register `fairyreport-engine.exe` in your MCP client:
 
 ```json
 {
@@ -93,10 +93,10 @@ pip install -e ".[rag]"
 | `list_report_templates` | **No** | Lists all 15 built-in consulting report templates, word budgets, and topological writing orders |
 | `get_report_blueprint` | **No** | Returns the locked section skeleton (`outline_md`), per-chapter word budgets, and three-line table specs |
 | `ingest_project_materials` | **No** | Parses and indexes local `.pdf`, `.docx`, `.xlsx`, `.txt`, and `.md` working papers (requires `[rag]` or portable bundle) |
-| `retrieve_report_evidence` | **No** | Multi-source retrieval: local project files (`【源:...】`) + key-free authoritative web search (`【网:...】`), with extensible local standards KB interface (`【标:...】`) |
+| `retrieve_report_evidence` | **No** | Multi-source retrieval: local project files (`【源:...】`) + opt-in authoritative web search (`【网:...】`, disabled by default for privacy), with extensible local standards KB interface (`【标:...】`) |
 | `verify_report_consistency` | **No** | Deterministic cross-chapter numerical consistency checks (Total Investment, Land Area, Floor Area, Duration, FIRR, Revenue) with automatic unit normalization |
-| `export_consulting_docx` | **No** | Compiles multi-chapter Markdown into a publication-grade `.docx` with cover page, TOC, three-line tables, unglued native Word headings, and ordered GB/T 7714 `[1][2]` bibliography |
-| `draft_chapter_with_engine` | Optional (`.env`) | Offloads ultra-long single-chapter drafting to a configured compatible LLM endpoint (e.g., DeepSeek) |
+| `export_consulting_docx` | **No** | Compiles multi-chapter Markdown into a publication-grade `.docx` (strictly confined to `ENGINE_DATA_DIR/exports/`) with cover page, TOC, three-line tables, unglued native Word headings, and ordered GB/T 7714 `[1][2]` bibliography |
+| `draft_chapter_with_engine` | Optional (`.env`) | Offloads ultra-long single-chapter drafting to any configured OpenAI-compatible or Anthropic LLM endpoint (`LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` via `.env` or environment) |
 
 ---
 

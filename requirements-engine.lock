@@ -1,0 +1,23 @@
+# Reproducible engine dependency lockfile (verified on Windows x64 / Python 3.14)
+# Exact versions verified with FairyReport v1.7.0
+
+fastapi==0.140.7
+starlette==1.3.1
+uvicorn==0.49.0
+pydantic==2.13.4
+pydantic-core==2.46.4
+pydantic-settings==2.14.1
+SQLAlchemy==2.0.52
+fastembed==0.8.0
+onnxruntime==1.27.0
+chromadb==1.5.9
+python-docx==1.2.0
+lxml==6.1.1
+openpyxl==3.1.5
+httpx==0.28.1
+httpcore==1.0.9
+beautifulsoup4==4.15.0
+pypdf==6.21.4
+mcp==2.3.0
+sse-starlette==3.7.1
+anyio==4.14.0

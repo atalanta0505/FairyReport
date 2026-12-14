@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fairyreport-mcp"
-version = "1.0.0"
+version = "1.7.0"
 description = "Local-first structured consulting & engineering report workbench and MCP Server (15 report templates, 3-source RAG, cross-chapter numerical consistency verification, publication-grade DOCX export)."
 readme = "README.md"
 license = "MIT"
@@ -24,23 +24,23 @@ keywords = [
     "local-first"
 ]
 dependencies = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
-    "pydantic>=2.8.0",
-    "pydantic-settings>=2.4.0",
-    "sqlalchemy>=2.0.0",
-    "python-docx>=1.1.0",
-    "openpyxl>=3.1.0",
-    "httpx>=0.27.0",
-    "beautifulsoup4>=4.12.0",
-    "pypdf>=5.0.0",
+    "fastapi>=0.132.0",
+    "uvicorn[standard]>=0.34.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "sqlalchemy>=2.0.36",
+    "python-docx>=1.1.2",
+    "openpyxl>=3.1.5",
+    "httpx>=0.28.0",
+    "beautifulsoup4>=4.12.3",
+    "pypdf>=5.1.0",
     "mcp>=1.6.0",
 ]
 
 [project.optional-dependencies]
 rag = [
-    "fastembed>=0.3.0",
-    "chromadb>=0.5.0",
+    "fastembed>=0.4.0",
+    "chromadb>=0.6.0",
 ]
 
 [project.urls]

@@ -12,9 +12,9 @@
 [![FastAPI](https://img.shields.io/badge/Engine-FastAPI_%2B_Python-009688.svg)](engine/)
 [![MCP Ready](https://img.shields.io/badge/MCP-Server_Ready-7c3aed.svg)](docs/MCP_GUIDE.md)
 [![ModelScope MCP](https://img.shields.io/badge/ModelScope_MCP-斐语报告-624aff.svg)](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport)
-[![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.6.6_免安装-success.svg)](https://fairywords.com/download)
+[![Portable Release](https://img.shields.io/badge/Windows_便携版-v1.7.0_免安装-success.svg)](https://fairywords.com/download)
 
-[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 官方网站与在线手册**](https://fairywords.com/) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) | [**📄 直接预览 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
+[**简体中文**](README.md) | [**English**](README_EN.md) | [**🌐 官方网站与在线手册**](https://fairywords.com/) | [**📦 GitHub Releases 下载**](https://github.com/atalanta0505/FairyReport/releases/tag/v1.7.0) | [**📄 直接预览 Word 样稿**](examples/demo_energy_storage_feasibility.docx) | [**🧩 魔搭 MCP 广场**](https://www.modelscope.cn/mcp/servers/atalanta0505/FairyReport) | [**🔌 国产 MCP 接入指南**](docs/MCP_GUIDE.md)
 
 </div>
 
@@ -118,16 +118,16 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 | 下载渠道 | 获取方式 | 说明 | 包体大小 |
 | :--- | :--- | :--- | :---: |
 | **🌐 官方网站下载页（HTTPS）** | [https://fairywords.com/download](https://fairywords.com/download) | 图文指引、样稿预览与 SHA-256 校验码 | `405 MB` |
-| **📦 GitHub Releases（推荐直链）** | [下载 FairyReport v1.6.6 便携包](https://github.com/atalanta0505/FairyReport/releases/tag/v1.6.6) | 官方 HTTPS 通道，附完整 SHA-256 校验值 | `405 MB` |
-| **⚡ 夸克网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.6-Windows-x64.zip](https://pan.quark.cn/s/e5c9d5a33c8c) | 免提取码 | `405 MB` |
-| **☁️ 百度网盘（国内分流）** | [点击获取 FairyReport-Local-v1.6.6-Windows-x64.zip](https://pan.baidu.com/s/1IroAZAqSjjhP2hbhPoI7ZA?pwd=t8ii) | 提取码：`t8ii` | `405 MB` |
+| **📦 GitHub Releases（推荐直链）** | [下载 FairyReport v1.7.0 便携包](https://github.com/atalanta0505/FairyReport/releases/tag/v1.7.0) | 官方 HTTPS 通道，附完整 SHA-256 校验值 | `405 MB` |
+| **⚡ 夸克网盘（国内分流）** | [点击获取 FairyReport-Local-v1.7.0-Windows-x64.zip](https://pan.quark.cn/s/e5c9d5a33c8c) | 免提取码 | `405 MB` |
+| **☁️ 百度网盘（国内分流）** | [点击获取 FairyReport-Local-v1.7.0-Windows-x64.zip](https://pan.baidu.com/s/1IroAZAqSjjhP2hbhPoI7ZA?pwd=t8ii) | 提取码：`t8ii` | `405 MB` |
 
 > [!TIP]
 > **下载前必看 2 条实用提示**：
 > 1. **为什么压缩包有 405 MB**？便携包已完整内置独立 Python 运行时与 **`~150 MB` 离线中文语义向量模型**，无需在电脑上安装 Python 或连外网下载模型，解压双击 `FairyReport.exe` 即可离线建库。
 > 2. **首次双击安全提示放行**：因开源个人项目未采购商业代码签名证书，Windows Defender 首次运行时可能弹出“已保护你的电脑”，点击 **「更多信息」➔「仍要运行」** 即可正常启动（下载前可按 Release 内的 SHA-256 核对文件完整性）。
 
-> **三步开工**：① 解压压缩包 ➔ ② 双击 `FairyReport.exe` ➔ ③ 右上角「设置」填入你自己的国产大模型 API Key（原生支持 **DeepSeek、通义千问 Qwen、Kimi、硅基流动** 及任意兼容标准接口协议的本地/私有化模型，[点击查看 3 步获取密钥指引](docs/USER_GUIDE.md#四系统设置与大模型配置)）。
+> **三步开工**：① 解压压缩包 ➔ ② 双击 `FairyReport.exe` ➔ ③ 右上角「设置」选择大模型供应商并填入 API Key（开放 BYOK 目录，内置 **DeepSeek、通义千问、智谱、Kimi、火山方舟、硅基流动、OpenAI、Anthropic Claude、Gemini、Ollama / LM Studio** 等 17 家国内外及本地推理服务；密钥经 Windows DPAPI 加密保存于本机，联网检索默认关闭保护涉密底稿，[点击查看配置指引](docs/USER_GUIDE.md#四系统设置与大模型配置)）。
 
 ---
 
@@ -165,7 +165,7 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 ### 3. 🔍 本地底稿 + 权威联网双源开箱即用 RAG（支持扩展行业标准库）
 - **工程底稿向量库（`【源:文件名】`）**：自动解析本地 PDF / Word / Excel / TXT 项目底稿，通过 ChromaDB + FastEmbed 离线向量化持久化；
-- **免 Key 权威联网检索（`【网:标题】`）**：百度优先、必应备用的免 Key 公网检索，内置自媒体黑名单过滤，优先采信官方公示与权威统计资料；
+- **免 Key 权威联网检索（`【网:标题】`，默认关闭、按需开启）**：为保护涉密与未公开项目底稿，联网检索默认关闭；在设置页或 MCP 工具中显式开启后，自动清洗项目名称与企业实体标识再进行公网检索，并过滤低质自媒体来源；
 - **可扩展行业标准向量库接口（`【标:标准全称】`）**：开源版已内置 15 类权威报告大纲 JSON 与封面模板，并保留完整 `GenericStore` 本地向量库扩展接口，支持用户自行导入单位内部规范与公开国标库。
 
 <details>
@@ -203,7 +203,7 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 ## 💻 开发者从源码快速启动
 
-- **Python**：`>= 3.10` ｜ **Node.js**：`>= 18.0.0` ｜ **Rust**（仅编译 Tauri 安装包时需要）：`cargo >= 1.75`
+- **Python**：`>= 3.10` ｜ **Node.js**：`>= 22.12.0` ｜ **Rust**（仅编译 Tauri 安装包时需要）：`cargo >= 1.75`
 - 完整新机环境搭建详见 [**开发与调试环境搭建指引 (docs/DEV_SETUP.md)**](docs/DEV_SETUP.md)。
 
 ```bash
