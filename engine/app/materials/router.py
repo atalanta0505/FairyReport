@@ -97,6 +97,21 @@ def _format_ingest_error(exc: Exception) -> str:
     return f"摄取失败: {raw}"
 
 
+def _get_collection_embed_mode(store: ProjectVectorStore) -> str | None:
+    """探测已有向量库的 embed_mode，避免不同向量空间混入同一集合导致检索失效。"""
+    try:
+        if store.count() <= 0:
+            return None
+        sample = store.collection.peek(limit=1)
+        metas = sample.get("metadatas") or []
+        if metas and isinstance(metas[0], dict):
+            mode = metas[0].get("embed_mode")
+            return str(mode) if mode else None
+    except Exception:
+        return None
+    return None
+
+
 def _process_file(
     session: Session,
     proj: models.Project,
@@ -108,7 +123,9 @@ def _process_file(
     """解析、分块、向量化并入库单个文件。"""
     filename = os.path.basename(fpath)
     ext = os.path.splitext(filename)[1].lower()
-    size_bytes = os.path.getsize(fpath) if os.path.exists(fpath) else 0
+    st = os.stat(fpath) if os.path.exists(fpath) else None
+    size_bytes = st.st_size if st else 0
+    mtime_ns = st.st_mtime_ns if st else None
 
     try:
         # 解析 → Markdown
@@ -137,14 +154,30 @@ def _process_file(
                 status="error",
                 error="切片后无内容",
             )
+        if mtime_ns is not None:
+            for c in chunks:
+                c["mtime_ns"] = mtime_ns
 
         # 向量化（注意在 encode 之后读取 embed_mode，以准确反映首次懒加载时是否发生无损降级）
         embeddings = embedder.encode([c["text"] for c in chunks])
         embed_mode = getattr(embedder, "embed_mode", None)
 
-        # 幂等：先删旧同源向量再 upsert，保证不累积
-        store.delete_by_source(filename)
+        # 检查是否与已有项目向量库空间冲突（fastembed vs lexical_hash 不可混存）
+        existing_mode = _get_collection_embed_mode(store)
+        if (
+            existing_mode in ("fastembed", "lexical_hash")
+            and embed_mode in ("fastembed", "lexical_hash")
+            and existing_mode != embed_mode
+        ):
+            raise RuntimeError(
+                f"当前向量引擎模式（{embed_mode}）与该项目已有底稿索引模式（{existing_mode}）不一致，"
+                "混入不同向量空间会导致语义检索失效；请先修复运行库后重建索引或清空底稿后重新入库。"
+            )
+
+        # 原子幂等写入：先 upsert 新切片，成功后再精准清理同源多余旧切片，防止失败时丢失既有索引
+        keep_ids = {f"{filename}_{i}" for i in range(len(chunks))}
         store.upsert(chunks, embeddings, embed_mode=embed_mode)
+        store.delete_obsolete_chunks(filename, keep_ids)
 
         # 拷贝文件到 files 目录（若需要且路径不同）
         if copy_dest_dir:
@@ -338,14 +371,50 @@ def scan_materials(
     store = ProjectVectorStore.get(name, vector_dir)
     embedder = get_embedder()
 
+    existing_by_source = {
+        row.source_id: row
+        for row in session.execute(
+            select(models.Material).where(models.Material.project_id == proj.id)
+        ).scalars().all()
+    }
+
     results: list[IngestResult] = []
     for entry in sorted(os.listdir(files_dir)):
+        # 跳过隐藏文件、暂存文件及 Office 锁文件（~$xxx.docx）
+        if entry.startswith(".") or entry.startswith("~$"):
+            continue
         fpath = os.path.join(files_dir, entry)
-        if not os.path.isfile(fpath):
+        if not os.path.isfile(fpath) or os.path.islink(fpath):
             continue
         ext = os.path.splitext(entry)[1].lower()
         if ext not in ALLOWED_EXTS:
             continue
+
+        # 增量扫描：已入库且大小与 mtime 均未变化且向量仍在库时直接复用，避免反复全量重算
+        existing = existing_by_source.get(entry)
+        if existing is not None and existing.chunk_count > 0:
+            try:
+                st = os.stat(fpath)
+                if existing.size_bytes == st.st_size:
+                    vec_check = store.collection.get(
+                        where={"source_id": entry}, limit=1, include=["metadatas"]
+                    )
+                    vec_metas = vec_check.get("metadatas") or []
+                    if vec_metas and vec_metas[0].get("mtime_ns") == st.st_mtime_ns:
+                        results.append(
+                            IngestResult(
+                                source_id=entry,
+                                filename=entry,
+                                ext=ext,
+                                chunk_count=existing.chunk_count,
+                                size_bytes=existing.size_bytes,
+                                status="ok",
+                                error=None,
+                            )
+                        )
+                        continue
+            except Exception:
+                pass
 
         res = _process_file(session, proj, store, embedder, fpath, copy_dest_dir=None)
         results.append(res)
@@ -378,17 +447,21 @@ def delete_material(name: str, source_id: str, session: Session = Depends(db_mod
     if not mat:
         raise HTTPException(status_code=404, detail=f"资料不存在：{source_id}")
 
-    # 删向量
-    store = ProjectVectorStore.get(name, settings.vector_dir(name))
-    store.delete_by_source(source_id)
-
-    # 删拷贝文件
+    # 删拷贝文件（先删磁盘文件，若被外部进程锁定则明确报错，防止 DB 与磁盘漂移）
     fpath = os.path.join(settings.files_dir(name), source_id)
     if os.path.exists(fpath):
         try:
             os.remove(fpath)
-        except OSError:
-            pass
+        except OSError as exc:
+            _logger.warning("删除资料文件失败: %s (%s)", fpath, exc)
+            raise HTTPException(
+                status_code=409,
+                detail=f"无法删除磁盘文件（可能正被 Word/Excel 等程序占用）：{source_id}",
+            ) from exc
+
+    # 删向量
+    store = ProjectVectorStore.get(name, settings.vector_dir(name))
+    store.delete_by_source(source_id)
 
     # 删 DB 记录
     session.delete(mat)

@@ -12,31 +12,48 @@ import re
 _REF_SECTION_MARKER = "\n\n---\n\n## 📎 本章参考资料"
 
 
-def strip_fabricated_labels(chapter_text: str, rag_context: str) -> str:
-    """剥离 LLM 编造的来源标签：只保留 rag_context 中实际出现的标签。
+_ANY_LABEL_RE = re.compile(r"【(源|标|网)[:：]([^】]+)】")
+_ISOLATED_Z_RE = re.compile(r"\[Z(?:-[^\]]+)?\]")
 
-    不在 rag_context 中的虚构标签直接剥除，彻底消灭孤立 [Z]。
-    """
+
+def _canon_label(kind: str, body: str) -> str:
+    return f"【{kind}:{body.strip()}】"
+
+
+def strip_fabricated_labels(chapter_text: str, rag_context: str) -> str:
+    """剥离 LLM 编造的来源标签：只保留 rag_context 中实际出现的标签，兼容半角/全角冒号并清理孤立 [Z]。"""
     if not chapter_text:
         return ""
     if not rag_context:
-        return re.sub(r"【(?:源|标|网):.+?】", "", chapter_text)
+        cleaned = _ANY_LABEL_RE.sub("", chapter_text)
+        return _ISOLATED_Z_RE.sub("", cleaned)
 
-    valid_labels = set()
-    for m in re.finditer(r"【(?:源|标|网):.+?】", rag_context):
-        valid_labels.add(m.group(0))
+    valid_labels: set[str] = set()
+    for m in _ANY_LABEL_RE.finditer(rag_context):
+        valid_labels.add(_canon_label(m.group(1), m.group(2)))
 
-    source_pat = re.compile(r"【(?:源|标|网):.+?】")
+    def _clean(m: re.Match) -> str:
+        canon = _canon_label(m.group(1), m.group(2))
+        return canon if canon in valid_labels else ""
 
-    def _clean(m):
-        return m.group(0) if m.group(0) in valid_labels else ""
+    cleaned = _ANY_LABEL_RE.sub(_clean, chapter_text)
+    return _ISOLATED_Z_RE.sub("", cleaned)
 
-    return source_pat.sub(_clean, chapter_text)
+
+def _titles_match_safely(query_simp: str, cand_simp: str) -> bool:
+    """精确或防劫持子串匹配（短标题 < 4 字必须完全相等，避免被泛词误抢 URL）。"""
+    if not query_simp or not cand_simp:
+        return False
+    if query_simp == cand_simp:
+        return True
+    if min(len(query_simp), len(cand_simp)) < 4:
+        return False
+    return query_simp in cand_simp or cand_simp in query_simp
 
 
 def _extract_url_for_label(label: str, rag_context: str = "", project_name: str = "") -> str:
     """从 rag_context 或项目 web_refs 中提取网页标签对应的真实完整 URL。"""
-    title_match = re.match(r"【网:(.+?)】", label)
+    title_match = re.match(r"【网[:：](.+?)】", label)
     if not title_match:
         return ""
     raw_query = title_match.group(1).strip()
@@ -45,25 +62,26 @@ def _extract_url_for_label(label: str, rag_context: str = "", project_name: str 
 
     # 1. 优先从 rag_context 提取
     if rag_context:
-        # 匹配标准 【网:标题】\n URL 结构
-        items = re.findall(r"【网:(.+?)】[^\n]*\n?\s*(https?://[^\s\)\>\]\"]+)", rag_context)
+        # 匹配标准 【网:标题】\n URL 结构（仅限同条紧邻行）
+        items = re.findall(r"【网[:：](.+?)】[^\n]*\n?[ \t]*(https?://[^\s\)\>\]\"]+)", rag_context)
         for t, u in items:
             t_simp = to_simplified_chinese(t.strip())
-            if query_simp in t_simp or t_simp in query_simp or raw_query in t:
+            if _titles_match_safely(query_simp, t_simp):
                 return u.strip()
 
         # 匹配 markdown link [标题](URL)
         links = re.findall(r"\[(.+?)\]\((https?://[^\s\)\>\]\"]+)\)", rag_context)
         for t, u in links:
             t_simp = to_simplified_chinese(t.strip())
-            if query_simp in t_simp or t_simp in query_simp or raw_query in t:
+            if _titles_match_safely(query_simp, t_simp):
                 return u.strip()
 
-        # 宽松正则匹配
-        escaped = re.escape(raw_query[:12]) if len(raw_query) > 12 else re.escape(raw_query)
-        m = re.search(rf"{escaped}[^\n]*\s+(https?://[^\s\)\>\]\"]+)", rag_context)
-        if m:
-            return m.group(1).strip()
+        # 宽松单条正则匹配（严格限制最多跨 1 行，禁止 \s+ 跨段落误吸其他条目 URL）
+        if len(raw_query) >= 4:
+            escaped = re.escape(raw_query[:12]) if len(raw_query) > 12 else re.escape(raw_query)
+            m = re.search(rf"{escaped}[^\n]*\n?[ \t]+(https?://[^\s\)\>\]\"]+)", rag_context)
+            if m:
+                return m.group(1).strip()
 
     # 2. 从项目持久化 web_refs 映射查找
     if project_name:
@@ -74,14 +92,14 @@ def _extract_url_for_label(label: str, rag_context: str = "", project_name: str 
             return web_map[query_simp]
         for t, u in web_map.items():
             t_simp = to_simplified_chinese(t)
-            if query_simp in t_simp or t_simp in query_simp:
+            if _titles_match_safely(query_simp, t_simp):
                 return u
 
     return ""
 
 
 def extract_chapter_refs(body: str, rag_context: str = "", project_name: str = "") -> list:
-    """提取正文中所有引用标签及其来源信息。
+    """提取正文中所有引用标签及其来源信息（兼容半角与全角冒号）。
 
     返回 [{"label", "name", "source", "type"}, ...]；同标签去重，按「项目资料 → 规程标准 → 网页链接 → [Z]」分组且组内按首次出现排序。
     """
@@ -91,11 +109,11 @@ def extract_chapter_refs(body: str, rag_context: str = "", project_name: str = "
     refs = []
     seen_labels = set()
 
-    for m in re.finditer(r"【源:(.+?)】", body):
-        label = m.group(0)
-        if label not in seen_labels:
+    for m in re.finditer(r"【源[:：](.+?)】", body):
+        name = m.group(1).strip()
+        label = f"【源:{name}】"
+        if name and label not in seen_labels:
             seen_labels.add(label)
-            name = m.group(1).strip()
             refs.append({
                 "label": label,
                 "name": name,
@@ -103,11 +121,11 @@ def extract_chapter_refs(body: str, rag_context: str = "", project_name: str = "
                 "type": "项目资料",
             })
 
-    for m in re.finditer(r"【标:(.+?)】", body):
-        label = m.group(0)
-        if label not in seen_labels:
+    for m in re.finditer(r"【标[:：](.+?)】", body):
+        name = m.group(1).strip()
+        label = f"【标:{name}】"
+        if name and label not in seen_labels:
             seen_labels.add(label)
-            name = m.group(1).strip()
             refs.append({
                 "label": label,
                 "name": name,
@@ -115,11 +133,11 @@ def extract_chapter_refs(body: str, rag_context: str = "", project_name: str = "
                 "type": "规程标准",
             })
 
-    for m in re.finditer(r"【网:(.+?)】", body):
-        label = m.group(0)
-        if label not in seen_labels:
+    for m in re.finditer(r"【网[:：](.+?)】", body):
+        name = m.group(1).strip()
+        label = f"【网:{name}】"
+        if name and label not in seen_labels:
             seen_labels.add(label)
-            name = m.group(1).strip()
             source = _extract_url_for_label(label, rag_context=rag_context, project_name=project_name) or name
             refs.append({
                 "label": label,
@@ -294,21 +312,25 @@ def global_assign_ref_numbers(full_body: str) -> tuple:
       阶段2：\\x00REF_N\\x00 → [N]
     返回 (numbered_body, numbering_dict)。
     """
-    label_pat = re.compile(r"【(?:源|标|网):.+?】")
+    label_pat = re.compile(r"【(?:源|标|网)[:：].+?】")
     seen = []
     seen_set = set()
 
     for m in label_pat.finditer(full_body):
-        label = m.group(0)
-        if label not in seen_set:
-            seen_set.add(label)
-            seen.append(label)
+        raw_label = m.group(0)
+        canon = re.sub(r"^(【(?:源|标|网))：", r"\1:", raw_label)
+        if canon not in seen_set:
+            seen_set.add(canon)
+            seen.append(canon)
 
     numbering = {label: i + 1 for i, label in enumerate(seen)}
 
-    text = full_body
-    for label, num in numbering.items():
-        text = text.replace(label, f"\x00REF_{num}\x00")
+    def _to_sentinel(m: re.Match) -> str:
+        canon = re.sub(r"^(【(?:源|标|网))：", r"\1:", m.group(0))
+        num = numbering[canon]
+        return f"\x00REF_{num}\x00"
+
+    text = label_pat.sub(_to_sentinel, full_body)
 
     for num in range(1, len(seen) + 1):
         text = text.replace(f"\x00REF_{num}\x00", f"[{num}]")

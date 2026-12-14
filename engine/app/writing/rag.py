@@ -52,7 +52,17 @@ def extract_smart_web_query(
         r"项目", r"工程", r"报告", r"方案",
     ]
 
+    # 2.5 脱敏商业敏感主体与内部编号（防止外部联网搜索泄露企业/标段/涉密项目名）
+    sensitive_patterns = [
+        r"[\u4e00-\u9fffA-Za-z0-9]{2,20}(?:有限责任公司|股份有限公司|集团有限公司|有限公司|股份公司|集团公司)",
+        r"(?:内部|保密|涉密|机密|绝密|拟收购|并购标的)[^\s，。；、]*",
+        r"\b[A-Z]{2,}-\d{3,}\b",
+        r"第?[一二三四五六七八九十\d]+标段",
+    ]
+
     p_clean = (project_name or "").strip()
+    for sp in sensitive_patterns:
+        p_clean = re.sub(sp, " ", p_clean)
     for np in noise_patterns:
         p_clean = re.sub(np, " ", p_clean)
     p_clean = re.sub(r"\s+", " ", p_clean).strip()
@@ -114,12 +124,21 @@ def _detect_collection_embed_mode(collection) -> str | None:
     return None
 
 
+def _sanitize_rag_label(text: str) -> str:
+    return (text or "").replace("【", "「").replace("】", "」").strip()
+
+
+def _sanitize_rag_doc(text: str) -> str:
+    """转义底稿/规程原文中的伪引用标签，防止混入外层引用白名单。"""
+    return re.sub(r"【((?:源|标|网)[:：][^】]*)】", r"「\1」", text or "")
+
+
 def query_rag(
     project_name: str,
     query_text: str,
     n_results: int = None,
     include_generic: bool = True,
-    include_web: bool = True,
+    include_web: bool = False,
     topic: str = "",
     report_name: str = "",
     report_type: str = "",
@@ -170,9 +189,9 @@ def query_rag(
                 if col_mode == "lexical_hash" and cur_mode != "lexical_hash":
                     # 兼容历史降级模式入库的项目底稿：自动对齐至词汇特征哈希空间检索
                     proj_emb = LexicalHashEmbedder().encode([vector_query])[0]
-                elif col_mode == "fastembed" and is_degraded:
+                elif col_mode in ("fastembed", None) and is_degraded:
                     _logger.warning(
-                        "项目 '%s' 底稿库由神经网络向量构建，当前环境降级为词汇哈希模式，已跳过跨空间检索（可点击「扫描本地资料」重建索引）",
+                        "项目 '%s' 底稿库由神经网络向量构建（或为旧版未标记索引），当前环境降级为词汇哈希模式，已跳过跨空间检索（可点击「扫描本地资料」重建索引）",
                         project_name,
                     )
                 else:
@@ -184,8 +203,8 @@ def query_rag(
                     metas = (res.get("metadatas") or [[]])[0]
                     for doc, meta in zip(docs, metas):
                         meta = meta or {}
-                        source = meta.get("source", "项目底稿")
-                        results.append(f"【源:{source}】: {doc}")
+                        source = _sanitize_rag_label(meta.get("source", "项目底稿")) or "项目底稿"
+                        results.append(f"【源:{source}】: {_sanitize_rag_doc(doc)}")
     except Exception as e:
         _logger.warning("项目库检索失败: %s", e)
 
@@ -207,16 +226,17 @@ def query_rag(
                     metas = (res.get("metadatas") or [[]])[0]
                     for idx, doc in enumerate(docs):
                         meta = metas[idx] if idx < len(metas) and metas[idx] else {}
-                        title = meta.get("title") or meta.get("name") or meta.get("source") or "行业标准与技术规程"
-                        results.append(f"【标:{title}】: {doc}")
+                        raw_title = meta.get("title") or meta.get("name") or meta.get("source") or "行业标准与技术规程"
+                        title = _sanitize_rag_label(raw_title) or "行业标准与技术规程"
+                        results.append(f"【标:{title}】: {_sanitize_rag_doc(doc)}")
         except Exception as e:
             _logger.warning("通用规程库检索失败: %s", e)
 
-    # ── 3. 百度免 Key 外部联网 RAG 检索库 ──
+    # ── 3. 百度免 Key 外部联网 RAG 检索库（仅用户显式启用时调用）──
     if include_web:
         smart_query = extract_smart_web_query(
             project_name=rep_name,
-            chapter_title=topic or query_text,
+            chapter_title=query_text or topic,
             report_type=report_type,
         )
         if smart_query:

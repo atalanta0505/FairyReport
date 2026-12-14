@@ -169,6 +169,9 @@ class OutlineGenerator:
 _H2_CHAPTER_FALLBACK_RE = re.compile(
     r'^##\s+((?:第[一二三四五六七八九十百零\d]+章|[一二三四五六七八九十]+[、\.\s]|【?(?:导语|内容摘要|前言|概述|附件|附表|附录)】?).+)$'
 )
+_BARE_CHAPTER_FALLBACK_RE = re.compile(
+    r'^(第[一二三四五六七八九十百零\d]+章[\s：:].+)$'
+)
 
 
 def is_placeholder_h1(title_body: str) -> bool:
@@ -178,7 +181,13 @@ def is_placeholder_h1(title_body: str) -> bool:
 
 
 def find_chapter_heading_indices(lines: list[str]) -> list[int]:
-    """返回大纲行列表中各独立章标题所在的行下标（优先一级 `#`，无一级章时降级公文二级 `##`）。"""
+    """统一单一事实源：返回大纲行列表中各独立章标题所在的行下标。
+
+    优先级：
+    1. 一级 `#` 标题（排除全书总标题占位行）
+    2. 降级二级 `##` 显式章标题/公文序号/导语/附件
+    3. 降级无 `#` 裸 `第X章` 标题行
+    """
     h1_indices: list[int] = []
     for idx, line in enumerate(lines):
         s = line.strip()
@@ -187,30 +196,25 @@ def find_chapter_heading_indices(lines: list[str]) -> list[int]:
             h1_indices.append(idx)
     if h1_indices:
         return h1_indices
-    return [
+
+    h2_indices = [
         idx for idx, line in enumerate(lines)
         if _H2_CHAPTER_FALLBACK_RE.match(line.strip())
+    ]
+    if h2_indices:
+        return h2_indices
+
+    return [
+        idx for idx, line in enumerate(lines)
+        if _BARE_CHAPTER_FALLBACK_RE.match(line.strip())
     ]
 
 
 def _extract_chapter_titles(outline_md: str) -> dict:
-    """从大纲 Markdown 提取章标题，返回 {num: title}。
-    兼容标准'第X章'、公文序号（'一、'）、前言/导语/附件，以及大纲中所有一级标题（# ）。
-    """
+    """从大纲 Markdown 提取章标题，返回 {num: title}（与 find_chapter_heading_indices 完全同源）。"""
     if not outline_md or not outline_md.strip():
         return {}
 
-    # 1. 尝试匹配显式的 第X章 格式
-    for pat in (
-        r'^#{1,2}\s+(第[一二三四五六七八九十百零\d]+章[\s：:].+)$',
-        r'^#{1,2}\s+(第[一二三四五六七八九十百零\d]+章.+)$',
-        r'^(第[一二三四五六七八九十百零\d]+章[\s：:].+)$',
-    ):
-        titles = re.findall(pat, outline_md, re.MULTILINE)
-        if titles:
-            return {i + 1: t.strip() for i, t in enumerate(titles)}
-
-    # 2. 一级标题章（排除总标题占位行）或降级二级公文编号章
     lines = outline_md.split('\n')
     indices = find_chapter_heading_indices(lines)
     titles = [re.sub(r'^#{1,2}\s+', '', lines[i].strip()).strip() for i in indices]
@@ -225,17 +229,28 @@ _CN_NUM_MAP = {
 
 
 def _cn_to_int(num_str: str) -> int:
-    if num_str.isdigit():
-        return int(num_str)
-    if num_str in _CN_NUM_MAP:
-        return _CN_NUM_MAP[num_str]
-    if '十' in num_str:
-        parts = num_str.split('十')
-        tail = _CN_NUM_MAP.get(parts[1], 0) if len(parts) > 1 and parts[1] else 0
-        if num_str.startswith('十'):
-            return 10 + tail
-        return _CN_NUM_MAP.get(parts[0], 0) * 10 + tail
-    return sum(_CN_NUM_MAP.get(ch, 0) for ch in num_str)
+    s = (num_str or "").strip()
+    if not s:
+        return 0
+    if s.isdigit():
+        return int(s)
+    if s in _CN_NUM_MAP:
+        return _CN_NUM_MAP[s]
+    total = 0
+    rest = s
+    if '百' in rest:
+        h_part, rest = rest.split('百', 1)
+        h_val = _CN_NUM_MAP.get(h_part, 1) if h_part else 1
+        total += h_val * 100
+        rest = rest.lstrip('零')
+    if '十' in rest:
+        t_part, rest = rest.split('十', 1)
+        t_val = _CN_NUM_MAP.get(t_part, 1) if t_part else 1
+        total += t_val * 10
+        rest = rest.lstrip('零')
+    if rest:
+        total += _CN_NUM_MAP.get(rest, 0) if len(rest) == 1 else sum(_CN_NUM_MAP.get(ch, 0) for ch in rest)
+    return total
 
 
 def parse_chapter_seq(chapter_title: str) -> int:

@@ -13,26 +13,85 @@ LLM 客户端 — httpx 直连 OpenAI 兼容 chat/completions 及 Anthropic 原�
 """
 from __future__ import annotations
 
+import ipaddress
 import json
+import logging
 import re
+import threading
 import time
 from typing import Iterator
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import httpx
 
+_logger = logging.getLogger(__name__)
+
 MAX_RETRIES = 4  # 1 initial + 3 retries
 RETRY_DELAYS = [2, 4, 8]  # 秒；测试可 monkeypatch 为 0
+RETRY_DEADLINE_SECONDS = 90.0
 ANTHROPIC_DEFAULT_MAX_TOKENS = 8192
 ANTHROPIC_VERSION = "2023-06-01"
 
-# ── 可注入 HTTP 传输层（测试用 MockTransport 替换）──
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "169.254.169.254",
+    "169.254.170.2",
+    "100.100.100.200",
+    "fd00:ec2::254",
+    "metadata.google.internal",
+    "metadata.goog",
+    "metadata.azure.internal",
+})
+
+# ── 可注入 HTTP 传输层（测试用 MockTransport 替换）与默认连接池 ──
 _transport: httpx.BaseTransport | None = None
+_POOLED_CLIENT_LOCK = threading.Lock()
+_POOLED_CLIENT: httpx.Client | None = None
+
+
+def _get_shared_http_client() -> httpx.Client:
+    """复用默认 httpx 连接池（仅在非测试注入态启用）；测试注入 _transport 时使用独立短生命周期客户端。"""
+    global _POOLED_CLIENT
+    with _POOLED_CLIENT_LOCK:
+        if _POOLED_CLIENT is None or _POOLED_CLIENT.is_closed:
+            _POOLED_CLIENT = httpx.Client(
+                timeout=120.0,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        return _POOLED_CLIENT
 
 
 def set_transport(transport: httpx.BaseTransport | None) -> None:
     global _transport
     _transport = transport
+
+
+def _validate_llm_base_url(cleaned: str) -> None:
+    """校验 LLM Base URL 协议与主机边界（放行本地 Ollama/LM Studio，拦截云元数据 SSRF 与非 HTTP 协议）。"""
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise LLMError(422, "llm_config.base_url 必须为合法的 http:// 或 https:// 地址")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise LLMError(400, f"禁止将 LLM Base URL 指向云元数据地址：{host}")
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        if ip.is_link_local:
+            raise LLMError(400, f"禁止将 LLM Base URL 指向链路本地元数据地址：{host}")
+    except ValueError:
+        pass
+
+
+def _redact_url_credentials(url: str) -> str:
+    """清除 URL 中可能夹带的用户口令与查询串，防止 ping 返回泄露凭据。"""
+    try:
+        p = urlparse(url)
+        host = p.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"{host}:{p.port}" if p.port else host
+        return urlunparse((p.scheme, netloc, p.path, "", "", ""))
+    except Exception:
+        return url
 
 
 class LLMError(Exception):
@@ -106,11 +165,8 @@ def normalize_llm_base_url(raw_url: str) -> tuple[str, str]:
 
 
 def _is_openai_strict_model(model: str, base_url: str) -> bool:
-    """判断是否为使用 max_completion_tokens 且不接收传统采样惩罚参数的 OpenAI 现代模型（如 GPT-5/GPT-6 等）。"""
+    """仅按模型标识判断使用 max_completion_tokens 且禁传统采样参数的 OpenAI 推理/新代模型（不按主机误杀 gpt-4o）。"""
     m = (model or "").strip().lower().split("/")[-1]
-    host = (urlparse(base_url).hostname or "").lower()
-    if host == "api.openai.com":
-        return True
     return m.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
 
 
@@ -122,7 +178,7 @@ def _is_penalty_unsupported_model(model: str, base_url: str) -> bool:
         return True
     if host == "generativelanguage.googleapis.com" or m.startswith("gemini-"):
         return True
-    if "reasoner" in m or m.startswith("claude-"):
+    if "reasoner" in m or "deepseek-r1" in m or m.startswith(("claude-", "qwq-")):
         return True
     return False
 
@@ -240,8 +296,8 @@ def _format_upstream_http_error(
     if _is_quota_or_balance_exhausted(status, msg, code):
         return (
             f"大模型账户余额不足（上游返回 {status}）：当前 API Key 所属平台账户可用余额为 0、"
-            "未充值或已达消费限额。请登录对应大模型开放平台（如 DeepSeek 平台 https://platform.deepseek.com）"
-            f"查看余额并充值后重试{suffix}"
+            "未充值或已达消费限额。请登录所配置大模型服务商的开放平台控制台"
+            f"查看账户余额/配额并充值后重试{suffix}"
         )
     if status == 401:
         return (
@@ -288,10 +344,11 @@ def _map_error(e: Exception, api_key: str = "") -> LLMError:
 
 
 def _retry(fn):
-    """1+3 指数退避重试包装；仅对可重试错误（5xx/瞬时 429/超时/连接错误）重试。"""
+    """1+3 指数退避重试包装；仅对可重试错误（5xx/瞬时 429/超时/连接错误）重试，并受总截止时间约束。"""
 
     def wrapper(*args, **kwargs):
         api_key = getattr(args[0], "api_key", "") if args else ""
+        deadline = time.monotonic() + RETRY_DEADLINE_SECONDS
         last_error: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
@@ -301,11 +358,17 @@ def _retry(fn):
                 if not _is_retryable_http_error(e.response, api_key=api_key):
                     raise _map_error(e, api_key=api_key)  # 4xx 及永久性配额耗尽：不重试
                 if attempt < MAX_RETRIES - 1:
-                    time.sleep(RETRY_DELAYS[attempt])
+                    delay = RETRY_DELAYS[attempt]
+                    if delay > 0 and time.monotonic() + delay > deadline:
+                        break
+                    time.sleep(delay)
             except (httpx.TimeoutException, httpx.RequestError) as e:
                 last_error = e
                 if attempt < MAX_RETRIES - 1:
-                    time.sleep(RETRY_DELAYS[attempt])
+                    delay = RETRY_DELAYS[attempt]
+                    if delay > 0 and time.monotonic() + delay > deadline:
+                        break
+                    time.sleep(delay)
         raise _map_error(last_error, api_key=api_key)  # type: ignore[arg-type]
 
     return wrapper
@@ -324,7 +387,11 @@ class LLMClient:
             raise LLMError(422, "llm_config.base_url 缺失")
         if not self.model:
             raise LLMError(422, "llm_config.model 缺失")
-        self.base_url, self.provider = normalize_llm_base_url(raw_base)
+        normalized_base, provider = normalize_llm_base_url(raw_base)
+        _validate_llm_base_url(normalized_base)
+        self.base_url = normalized_base
+        self.provider = provider
+        self.last_finish_reason: str | None = None
 
     def _headers(self) -> dict:
         if self.provider == "anthropic":
@@ -412,13 +479,24 @@ class LLMClient:
 
     @_retry
     def _post_json(self, payload: dict) -> dict:
-        with httpx.Client(transport=_transport, timeout=120.0) as client:
+        def _send(client: httpx.Client) -> dict:
             resp = client.post(self._url(), json=payload, headers=self._headers())
             if resp.status_code >= 400:
                 raise httpx.HTTPStatusError(
                     f"upstream {resp.status_code}", request=resp.request, response=resp
                 )
-            return resp.json()
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise LLMError(502, "大模型上游返回了非 JSON 响应（可能为网关异常页或代理拦截）") from exc
+            if not isinstance(data, dict):
+                raise LLMError(502, "大模型上游返回了异常 JSON 结构")
+            return data
+
+        if _transport is not None:
+            with httpx.Client(transport=_transport, timeout=120.0) as client:
+                return _send(client)
+        return _send(_get_shared_http_client())
 
     def ping(self) -> dict:
         """发起极低开销的真实推理连通与账户额度探针（提前暴露 402 余额不足 / 401 密钥无效 / 404 模型不存在）。"""
@@ -430,7 +508,7 @@ class LLMClient:
             "ok": True,
             "model": self.model,
             "provider": self.provider,
-            "base_url": self.base_url,
+            "base_url": _redact_url_credentials(self.base_url),
             "latency_ms": latency_ms,
             "reply_preview": (reply or "").strip()[:32],
         }
@@ -451,6 +529,15 @@ class LLMClient:
                 top_p, max_tokens, stream=False,
             )
         )
+        if self.provider == "anthropic":
+            self.last_finish_reason = data.get("stop_reason")
+            if self.last_finish_reason == "max_tokens":
+                _logger.warning("Anthropic 模型 %s 输出达到 max_tokens 上限被截断", self.model)
+        else:
+            choices = data.get("choices") or []
+            self.last_finish_reason = (choices[0] or {}).get("finish_reason") if choices else None
+            if self.last_finish_reason == "length":
+                _logger.warning("模型 %s 输出达到 max_tokens 上限（finish_reason=length）被截断", self.model)
         return self._extract_non_stream_text(data, self.provider)
 
     def chat_stream(
@@ -485,11 +572,18 @@ class LLMClient:
             messages, temperature, frequency_penalty, presence_penalty,
             top_p, max_tokens, stream=True,
         )
+        self.last_finish_reason = None
+        deadline = time.monotonic() + RETRY_DEADLINE_SECONDS
         last_error: Exception | None = None
         for attempt in range(MAX_RETRIES):
             yielded = False
             try:
-                with httpx.Client(transport=_transport, timeout=120.0) as client:
+                client = (
+                    httpx.Client(transport=_transport, timeout=120.0)
+                    if _transport is not None
+                    else _get_shared_http_client()
+                )
+                try:
                     with client.stream(
                         "POST", self._url(), json=payload, headers=self._headers()
                     ) as resp:
@@ -500,18 +594,40 @@ class LLMClient:
                                 request=resp.request, response=resp,
                             )
                         for line in resp.iter_lines():
-                            if not line or not line.startswith("data: "):
+                            if not line or not line.startswith("data:"):
                                 continue
-                            data_str = line[len("data: "):]
+                            data_str = line[5:].lstrip(" ")
                             if data_str.strip() == "[DONE]":
                                 return
                             try:
                                 obj = json.loads(data_str)
                             except (ValueError, json.JSONDecodeError):
                                 continue
+                            if not isinstance(obj, dict):
+                                continue
+
+                            # 中途流式错误事件（OpenAI 兼容网关或 Anthropic error 事件）立即报错，禁止静默截断
+                            if obj.get("error"):
+                                err_obj = obj.get("error")
+                                raw_err = (
+                                    err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                                )
+                                clean_err = _sanitize_upstream_message(raw_err or "流式输出异常中断", api_key=self.api_key)
+                                raise LLMError(502, f"大模型流式输出中断：{clean_err}")
 
                             if self.provider == "anthropic":
                                 ev_type = obj.get("type")
+                                if ev_type == "error":
+                                    err_obj = obj.get("error") or {}
+                                    raw_err = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                                    clean_err = _sanitize_upstream_message(raw_err or "Anthropic 流中断", api_key=self.api_key)
+                                    raise LLMError(502, f"大模型流式输出中断：{clean_err}")
+                                if ev_type == "message_delta":
+                                    stop_r = (obj.get("delta") or {}).get("stop_reason")
+                                    if stop_r:
+                                        self.last_finish_reason = stop_r
+                                        if stop_r == "max_tokens":
+                                            _logger.warning("Anthropic 模型 %s 流式输出达到 max_tokens 上限被截断", self.model)
                                 if ev_type == "message_stop":
                                     return
                                 if ev_type == "content_block_delta":
@@ -531,7 +647,13 @@ class LLMClient:
                             choices = obj.get("choices") or []
                             if not choices:
                                 continue
-                            delta = (choices[0] or {}).get("delta") or {}
+                            choice0 = choices[0] or {}
+                            f_reason = choice0.get("finish_reason")
+                            if f_reason:
+                                self.last_finish_reason = f_reason
+                                if f_reason == "length":
+                                    _logger.warning("模型 %s 流式输出达到 max_tokens 上限（finish_reason=length）被截断", self.model)
+                            delta = choice0.get("delta") or {}
                             reasoning_content = (
                                 delta.get("reasoning_content")
                                 or delta.get("reasoning")
@@ -548,6 +670,11 @@ class LLMClient:
                                 yielded = True
                                 yield content
                         return  # 流正常结束
+                finally:
+                    if _transport is not None:
+                        client.close()
+            except LLMError:
+                raise
             except httpx.HTTPStatusError as e:
                 if yielded:
                     raise _map_error(e, api_key=self.api_key)  # 已输出，不重试
@@ -555,11 +682,17 @@ class LLMClient:
                 if not _is_retryable_http_error(e.response, api_key=self.api_key):
                     raise _map_error(e, api_key=self.api_key)
                 if attempt < MAX_RETRIES - 1:
-                    time.sleep(RETRY_DELAYS[attempt])
+                    delay = RETRY_DELAYS[attempt]
+                    if delay > 0 and time.monotonic() + delay > deadline:
+                        break
+                    time.sleep(delay)
             except (httpx.TimeoutException, httpx.RequestError) as e:
                 if yielded:
                     raise _map_error(e, api_key=self.api_key)
                 last_error = e
                 if attempt < MAX_RETRIES - 1:
-                    time.sleep(RETRY_DELAYS[attempt])
+                    delay = RETRY_DELAYS[attempt]
+                    if delay > 0 and time.monotonic() + delay > deadline:
+                        break
+                    time.sleep(delay)
         raise _map_error(last_error, api_key=self.api_key)  # type: ignore[arg-type]

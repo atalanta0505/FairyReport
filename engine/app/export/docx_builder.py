@@ -31,9 +31,81 @@ from ..writing.refs import (
 )
 from ..writing.writer import normalize_chapter_markdown
 
-# ── LaTeX 公式正则 ──
+# ── LaTeX 公式正则（防货币 $100 与 $200 误识别为公式）──
 _LATEX_DISPLAY = re.compile(r'\$\$(.+?)\$\$', re.DOTALL)
-_LATEX_INLINE = re.compile(r'(?<!\$)\$(.+?)\$(?!\$)')
+_LATEX_INLINE = re.compile(r'(?<!\$)\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\$)')
+
+# ── XML 1.0 非法控制字符与孤立代理项过滤（防止 lxml/python-docx 写盘崩溃）──
+_XML_ILLEGAL_RE = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff\ud800-\udfff]')
+
+# ── ECMA-376 OOXML 子元素规范序列 ──
+_PPR_ORDER = (
+    "pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl",
+    "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens",
+    "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE",
+    "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind",
+    "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection",
+    "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr",
+    "sectPr", "pPrChange",
+)
+_SECTPR_ORDER = (
+    "headerReference", "footerReference", "footnotePr", "endnotePr", "type", "pgSz",
+    "pgMar", "paperSrc", "pgBorders", "lnNumType", "pgNumType", "cols", "formProt",
+    "vAlign", "noEndnote", "titlePg", "textDirection", "bidi", "rtlGutter",
+    "docGrid", "printerSettings", "sectPrChange",
+)
+_TBLPR_ORDER = (
+    "tblStyle", "tblpPr", "tblOverlap", "bidiVisual", "tblStyleRowBandSize",
+    "tblStyleColBandSize", "tblW", "jc", "tblCellSpacing", "tblInd", "tblBorders",
+    "shd", "tblLayout", "tblCellMar", "tblLook", "tblCaption", "tblDescription",
+    "tblPrChange",
+)
+_TCPR_ORDER = (
+    "cnfStyle", "tcW", "gridSpan", "hMerge", "vMerge", "tcBorders", "shd", "noWrap",
+    "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark", "headers",
+    "cellIns", "cellDel", "cellMerge", "tcPrChange",
+)
+
+_NON_FLOWCHART_MERMAID_PREFIXES = (
+    "sequencediagram", "gantt", "pie", "erdiagram", "classdiagram",
+    "statediagram", "mindmap", "timeline", "gitgraph", "journey",
+    "xychart", "quadrantchart", "requirementdiagram", "c4context",
+    "sankey", "block-beta", "packet-beta", "kanban", "architecture",
+)
+
+
+def _sanitize_xml_text(text: str) -> str:
+    """剔除 XML 1.0 非法控制字符与孤立 UTF-16 代理项，确保生成的 OOXML 严格合法。"""
+    if not text:
+        return ""
+    return _XML_ILLEGAL_RE.sub("", str(text))
+
+
+def _insert_ordered(parent, child, order_tuple: tuple[str, ...]) -> None:
+    """按 ECMA-376 Schema 子元素顺序插入（若已存在同名子节点则先替换），杜绝乱序告警。"""
+    tag = child.tag
+    local = tag.split("}", 1)[-1] if "}" in tag else tag
+    existing = parent.find(tag)
+    if existing is not None:
+        parent.remove(existing)
+    order_map = {name: idx for idx, name in enumerate(order_tuple)}
+    target_rank = order_map.get(local, len(order_tuple))
+    for pos, sibling in enumerate(list(parent)):
+        sib_local = sibling.tag.split("}", 1)[-1] if "}" in sibling.tag else sibling.tag
+        if order_map.get(sib_local, len(order_tuple)) > target_rank:
+            parent.insert(pos, child)
+            return
+    parent.append(child)
+
+
+def _is_likely_currency_span(inner: str) -> bool:
+    """识别如 `$100 至 $200` / `$50和$60` 等货币区间误匹配（含中文prose词且无 LaTeX 运算符）。"""
+    s = (inner or "").strip()
+    if not s:
+        return True
+    if re.match(r"^\d[\d,\.]*", s) and re.search(r"[\u4e00-\u9fff]", s) and not re.search(r"[\\^_=<>±×÷]", s):
+        return True
+    return False
 
 
 def _format_run(
@@ -61,7 +133,9 @@ def _format_run(
 
 
 def _apply_section_margins(section):
-    """设置出版级页面边距：上 2.54cm，下 2.54cm，左 2.8cm，右 2.6cm。"""
+    """设置标准 A4 纸张尺寸（21.0×29.7cm）与出版级页边距（上/下 2.54cm，左 2.8cm，右 2.6cm）。"""
+    section.page_width = Cm(21.0)
+    section.page_height = Cm(29.7)
     section.top_margin = Cm(2.54)
     section.bottom_margin = Cm(2.54)
     section.left_margin = Cm(2.8)
@@ -190,13 +264,13 @@ def _add_toc_entry_paragraph(doc: Document, title: str, level: int, page_num: in
     p.paragraph_format.first_line_indent = Pt(0)
     p.paragraph_format.line_spacing = 1.25
 
-    # 制表位：右对齐，点导线，右边距 9072 dxa（对应标准 A4 页面版心右边界）
+    # 制表位：右对齐，点导线，8845 dxa（A4 21.0cm - 左 2.8cm - 右 2.6cm = 15.6cm ≈ 8845 dxa）
     pPr = p._p.get_or_add_pPr()
     tabs_xml = (
-        r'<w:tabs %s><w:tab w:val="right" w:leader="dot" w:pos="9072"/></w:tabs>'
+        r'<w:tabs %s><w:tab w:val="right" w:leader="dot" w:pos="8845"/></w:tabs>'
         % nsdecls('w')
     )
-    pPr.append(parse_xml(tabs_xml))
+    _insert_ordered(pPr, parse_xml(tabs_xml), _PPR_ORDER)
 
     if level == 1:
         p.paragraph_format.left_indent = Pt(0)
@@ -224,7 +298,7 @@ def _add_toc_entry_paragraph(doc: Document, title: str, level: int, page_num: in
         color = RGBColor(0x47, 0x55, 0x69)
 
     # 1. 标题文字
-    r_title = p.add_run(title)
+    r_title = p.add_run(_sanitize_xml_text(title))
     _format_run(
         r_title,
         font_name='Times New Roman',
@@ -353,7 +427,7 @@ def _setup_body_section(doc: Document, header_title: str):
     pBdr = parse_xml(
         r'<w:pBdr %s><w:bottom w:val="single" w:sz="6" w:space="2" w:color="94A3B8"/></w:pBdr>' % nsdecls('w')
     )
-    pPr.append(pBdr)
+    _insert_ordered(pPr, pBdr, _PPR_ORDER)
 
     # 2. 专业页脚：- PAGE - 居中页码
     fp = body_sec.footer.paragraphs[0]
@@ -368,9 +442,84 @@ def _setup_body_section(doc: Document, header_title: str):
     frun2 = fp.add_run(" -")
     _format_run(frun2, font_name='Times New Roman', east_asia='宋体', font_size=Pt(10), color=RGBColor(0x64, 0x74, 0x8B))
 
-    # 3. 正文页码从 1 重新起算
+    # 3. 正文页码从 1 重新起算（按 ECMA-376 sectPr 顺序插在 cols 之前）
     pgNumType = parse_xml(r'<w:pgNumType %s w:start="1"/>' % nsdecls('w'))
-    body_sec._sectPr.append(pgNumType)
+    _insert_ordered(body_sec._sectPr, pgNumType, _SECTPR_ORDER)
+
+
+def _join_paragraph_lines(para_lines: list[str]) -> str:
+    """按相邻行首尾字符逐对判定中英文拼接（双 CJK 紧拼，含 ASCII 补空格）。"""
+    if not para_lines:
+        return ""
+    out = para_lines[0]
+    for nxt in para_lines[1:]:
+        if not nxt:
+            continue
+        if out and ord(out[-1]) > 127 and ord(nxt[0]) > 127:
+            out += nxt
+        else:
+            out += " " + nxt
+    return out
+
+
+def _extract_display_formulas_outside_fences(md_text: str) -> tuple[str, dict[str, str]]:
+    """隔离围栏代码块并仅在代码块外部提取块级公式 $$...$$，同时确保公式前后行内正文不丢失、占位符不泄露。"""
+    display_formulas: dict[str, str] = {}
+    counter = [0]
+
+    def _replace_display(m):
+        counter[0] += 1
+        key = f"__LATEX_DISPLAY_{counter[0]}__"
+        display_formulas[key] = m.group(1).strip()
+        return f"\n\n{key}\n\n"
+
+    segments: list[tuple[bool, str]] = []
+    cur_buf: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in md_text.splitlines(keepends=True):
+        stripped = line.lstrip(" ")
+        leading = len(line) - len(stripped)
+        if leading <= 3 and (stripped.startswith("```") or stripped.startswith("~~~")):
+            ch = stripped[0]
+            run = 0
+            while run < len(stripped) and stripped[run] == ch:
+                run += 1
+            rest = stripped[run:].strip()
+            if not in_fence:
+                if cur_buf:
+                    segments.append((False, "".join(cur_buf)))
+                    cur_buf = []
+                in_fence = True
+                fence_char = ch
+                fence_len = run
+                cur_buf.append(line)
+                continue
+            elif ch == fence_char and run >= fence_len and not rest:
+                cur_buf.append(line)
+                segments.append((True, "".join(cur_buf)))
+                cur_buf = []
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+                continue
+        cur_buf.append(line)
+    if cur_buf:
+        segments.append((in_fence, "".join(cur_buf)))
+
+    out_parts: list[str] = []
+    for is_code, seg in segments:
+        if is_code:
+            out_parts.append(seg)
+        else:
+            out_parts.append(_LATEX_DISPLAY.sub(_replace_display, seg))
+    return "".join(out_parts), display_formulas
+
+
+def _is_toc_self_title(h_text: str) -> bool:
+    return bool(re.fullmatch(r"目\s*录", (h_text or "").strip()))
 
 
 def md_to_docx(
@@ -392,6 +541,13 @@ def md_to_docx(
     include_cover=True 时在开头插入规范标准封面页（Level 0 / Title 样式；title 为空时依次回退 project / report_type / "报告初稿"），并按需生成目录页及独立正文分节。
     支持传入 skeleton 大纲骨架或按 project 加载 outline.json，彻底消除节标题与正文粘连。
     """
+    md_content = _sanitize_xml_text(md_content)
+    title = _sanitize_xml_text(title)
+    subtitle = _sanitize_xml_text(subtitle)
+    author_org = _sanitize_xml_text(author_org)
+    qualification = _sanitize_xml_text(qualification)
+    date_str = _sanitize_xml_text(date_str)
+
     if project and (not skeleton or not report_type):
         try:
             from ..config import settings
@@ -407,6 +563,8 @@ def md_to_docx(
         except Exception:
             pass
 
+    is_zhiku_report = report_type in ("智库专报", "智库决策专报与建言报告")
+
     known_headings = []
     if skeleton:
         for line_s in skeleton.split("\n"):
@@ -421,27 +579,39 @@ def md_to_docx(
                         known_headings.append(no_prefix)
         known_headings.sort(key=len, reverse=True)
 
-    md_content = normalize_chapter_markdown(md_content, skeleton=skeleton)
+    md_content = normalize_chapter_markdown(
+        md_content,
+        skeleton=skeleton,
+        strict_zhiku_headings=is_zhiku_report,
+    )
 
     doc = Document()
     _init_document_styles(doc)
 
-    # 提取正文中所有 1-2 级标题供目录页预置条目使用（同时估算页码）
+    # 提取正文中所有 1-2 级标题供目录页预置条目使用（严格跳过围栏代码块，标题与渲染完全一致）
     headings_for_toc = []
     acc_chars = 0
+    in_toc_fence = False
     for line in md_content.split('\n'):
         line_s = line.strip()
+        if line_s.startswith("```") or line_s.startswith("~~~"):
+            in_toc_fence = not in_toc_fence
+            continue
+        if in_toc_fence:
+            acc_chars += len(line_s)
+            continue
         lvl, h_text, is_h = _parse_md_line(line_s)
         if is_h and (1 <= lvl <= 2):
+            clean_h, _ = _split_heading_and_body(h_text, known_headings, strict_zhiku=is_zhiku_report)
             if (
-                h_text
-                and h_text != title
-                and not h_text.startswith("目")
-                and not h_text.startswith("标题（")
-                and h_text != "标题"
+                clean_h
+                and clean_h != title
+                and not _is_toc_self_title(clean_h)
+                and not clean_h.startswith("标题（")
+                and clean_h != "标题"
             ):
                 est_page = max(1, (acc_chars // 800) + 1)
-                headings_for_toc.append((lvl, h_text, est_page))
+                headings_for_toc.append((lvl, clean_h, est_page))
         else:
             if line_s:
                 acc_chars += len(line_s)
@@ -457,7 +627,7 @@ def md_to_docx(
                 if (
                     h_text
                     and h_text != title
-                    and not h_text.startswith("目")
+                    and not _is_toc_self_title(h_text)
                     and not h_text.startswith("标题（")
                     and h_text != "标题"
                 ):
@@ -479,44 +649,37 @@ def md_to_docx(
         if include_toc:
             _add_toc_page(doc, headings_for_toc=headings_for_toc)
         _setup_body_section(doc, header_title=actual_title or report_type or project)
-    elif actual_title:
-        _add_heading(doc, actual_title, level=0)
+    else:
+        if actual_title:
+            _add_heading(doc, actual_title, level=0)
         if include_toc:
             _add_toc_page(doc, headings_for_toc=headings_for_toc)
+            _setup_body_section(doc, header_title=actual_title or report_type or project)
 
-    # ── 预处理：提取块级公式（$$...$$），替换为占位防止行分割 ──
-    display_formulas = {}
-    _df_counter = [0]
-
-    def _replace_display(m):
-        _df_counter[0] += 1
-        key = f"__LATEX_DISPLAY_{_df_counter[0]}__"
-        display_formulas[key] = m.group(1).strip()
-        return key
-
-    processed = _LATEX_DISPLAY.sub(_replace_display, md_content)
+    # ── 预处理：隔离围栏代码块后，在非代码区域提取块级公式（$$...$$）──
+    processed, display_formulas = _extract_display_formulas_outside_fences(md_content)
 
     lines = processed.split('\n')
+    in_references_section = False
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
 
         # ── 块级公式占位 → 插入居中公式段 ──
-        if stripped.startswith('__LATEX_DISPLAY_'):
-            key = stripped
-            if key in display_formulas:
-                p = doc.add_paragraph()
-                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                p.paragraph_format.space_before = Pt(6)
-                p.paragraph_format.space_after = Pt(6)
-                p.paragraph_format.first_line_indent = Pt(0)
-                run = p.add_run(f"${display_formulas[key]}$")
-                _format_run(run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(11), italic=True)
+        if stripped.startswith('__LATEX_DISPLAY_') and stripped in display_formulas:
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_before = Pt(6)
+            p.paragraph_format.space_after = Pt(6)
+            p.paragraph_format.first_line_indent = Pt(0)
+            run = p.add_run(f"${display_formulas[stripped]}$")
+            _format_run(run, font_name='Times New Roman', east_asia='仿宋', font_size=Pt(11), italic=True)
             i += 1
             continue
+
         # ── Mermaid 流程图代码块检测 ──
-        if stripped.startswith('```mermaid'):
+        if stripped.lower().startswith('```mermaid'):
             mermaid_lines = []
             j = i + 1
             while j < len(lines):
@@ -531,19 +694,20 @@ def md_to_docx(
             i = j
             continue
 
-        # ── 通用代码块处理 ──
-        if stripped.startswith('```'):
+        # ── 通用围栏代码块处理（等宽原样输出，不解析行内 Markdown/LaTeX）──
+        if stripped.startswith('```') or stripped.startswith('~~~'):
+            fence_tok = '```' if stripped.startswith('```') else '~~~'
             code_lines = []
             j = i + 1
             while j < len(lines):
                 nl = lines[j]
-                if nl.strip().startswith('```'):
+                if nl.strip().startswith(fence_tok):
                     j += 1
                     break
                 code_lines.append(nl)
                 j += 1
             if code_lines:
-                _add_blockquote(doc, "\n".join(code_lines))
+                _add_code_block(doc, "\n".join(code_lines))
             i = j
             continue
 
@@ -566,7 +730,13 @@ def md_to_docx(
         # ── 标题检测与正文粘连解耦防御 ──
         level, heading_text, is_heading = _parse_md_line(line)
         if is_heading:
-            real_heading, rest_body = _split_heading_and_body(heading_text, known_headings)
+            real_heading, rest_body = _split_heading_and_body(
+                heading_text, known_headings, strict_zhiku=is_zhiku_report
+            )
+            if re.search(r'参考文献', real_heading):
+                in_references_section = True
+            elif level == 1:
+                in_references_section = False
             _add_heading(doc, real_heading, level=level)
             if rest_body:
                 _add_formatted_paragraph(doc, rest_body)
@@ -600,16 +770,17 @@ def md_to_docx(
             i += 1
             continue
 
-        # ── 参考文献条目检测（[1] ... 或 [2] ...）──
-        ref_match = re.match(r'^(\[\d+\])\s*(.*)', stripped)
-        if ref_match:
-            prefix = ref_match.group(1).strip()
-            item_text = ref_match.group(2).strip()
-            _add_ref_item(doc, prefix, item_text)
-            i += 1
-            continue
+        # ── 参考文献条目检测（严格限定在 # 参考文献 章节内，防误伤正文 [1] 段落）──
+        if in_references_section:
+            ref_match = re.match(r'^(\[\d+\])\s*(.*)', stripped)
+            if ref_match:
+                prefix = ref_match.group(1).strip()
+                item_text = ref_match.group(2).strip()
+                _add_ref_item(doc, prefix, item_text)
+                i += 1
+                continue
 
-        # ── 普通正文段落（按空行合并连续行，符合标准 Markdown 段落规范）──
+        # ── 普通正文段落（按空行合并连续行，逐对判定中英文拼接）──
         if stripped:
             para_lines = [stripped]
             j = i + 1
@@ -622,21 +793,18 @@ def md_to_docx(
                     next_stripped.startswith('#') or
                     (next_stripped.startswith('|') and next_stripped.endswith('|')) or
                     next_stripped.startswith('```') or
+                    next_stripped.startswith('~~~') or
                     next_stripped.startswith('>') or
                     re.match(r'^[-*]\s+', next_stripped) or
                     re.match(r'^\d+[\.、]\s+', next_stripped) or
-                    re.match(r'^\[\d+\]\s*', next_stripped) or
+                    (in_references_section and re.match(r'^\[\d+\]\s*', next_stripped)) or
                     next_stripped.startswith('__LATEX_DISPLAY_')
                 ):
                     break
                 para_lines.append(next_stripped)
                 j += 1
 
-            is_cjk_join = all(
-                ord(c) > 127
-                for c in stripped[-1:] + (para_lines[1][:1] if len(para_lines) > 1 else "")
-            )
-            merged_para = "".join(para_lines) if is_cjk_join else " ".join(para_lines)
+            merged_para = _join_paragraph_lines(para_lines)
             _add_formatted_paragraph(doc, merged_para)
             i = j
             continue
@@ -655,10 +823,23 @@ def _append_formatted_runs(
     force_bold: bool = False,
     color: RGBColor = None,
 ):
-    """按行内 LaTeX ($...$) 与 Markdown (**粗体** / *斜体*) 向段落追加格式化 run。"""
-    parts = _LATEX_INLINE.split(text)
-    for idx, part in enumerate(parts):
-        if idx % 2 == 1:
+    """按行内 LaTeX ($...$) 与 Markdown (**粗体** / *斜体*) 向段落追加格式化 run（自动清洗 XML 非法字符）。"""
+    safe_text = _sanitize_xml_text(text)
+    last_end = 0
+    segments: list[tuple[bool, str]] = []
+    for m in _LATEX_INLINE.finditer(safe_text):
+        inner = m.group(1)
+        if _is_likely_currency_span(inner):
+            continue
+        if m.start() > last_end:
+            segments.append((False, safe_text[last_end:m.start()]))
+        segments.append((True, inner))
+        last_end = m.end()
+    if last_end < len(safe_text):
+        segments.append((False, safe_text[last_end:]))
+
+    for is_math, part in segments:
+        if is_math:
             run = p.add_run(f"${part}$")
             _format_run(
                 run,
@@ -759,50 +940,43 @@ def _set_three_line_table_borders(table, has_header: bool = True):
     - 表格单元格默认内边距: 上下 6pt (120 dxa), 左右 8pt (160 dxa)
     """
     tblPr = table._tbl.tblPr
-    old_tblBorders = tblPr.find(qn('w:tblBorders'))
-    if old_tblBorders is not None:
-        tblPr.remove(old_tblBorders)
-
     tblBorders = parse_xml(
         r'<w:tblBorders %s>'
         r'  <w:top w:val="single" w:sz="12" w:space="0" w:color="334155"/>'
-        r'  <w:bottom w:val="single" w:sz="12" w:space="0" w:color="334155"/>'
         r'  <w:left w:val="none"/>'
+        r'  <w:bottom w:val="single" w:sz="12" w:space="0" w:color="334155"/>'
         r'  <w:right w:val="none"/>'
         r'  <w:insideH w:val="none"/>'
         r'  <w:insideV w:val="none"/>'
         r'</w:tblBorders>' % nsdecls('w')
     )
-    tblPr.append(tblBorders)
+    _insert_ordered(tblPr, tblBorders, _TBLPR_ORDER)
 
-    # 单元格边距优化（上下 6pt / 左右 8pt）
-    old_tblCellMar = tblPr.find(qn('w:tblCellMar'))
-    if old_tblCellMar is not None:
-        tblPr.remove(old_tblCellMar)
+    # 单元格边距优化（ECMA-376 顺序: top, left, bottom, right）
     tblCellMar = parse_xml(
         r'<w:tblCellMar %s>'
         r'  <w:top w:w="120" w:type="dxa"/>'
-        r'  <w:bottom w:w="120" w:type="dxa"/>'
         r'  <w:left w:w="160" w:type="dxa"/>'
+        r'  <w:bottom w:w="120" w:type="dxa"/>'
         r'  <w:right w:w="160" w:type="dxa"/>'
         r'</w:tblCellMar>' % nsdecls('w')
     )
-    tblPr.append(tblCellMar)
+    _insert_ordered(tblPr, tblCellMar, _TBLPR_ORDER)
 
     if len(table.rows) > 0 and has_header:
         for cell in table.rows[0].cells:
             tcPr = cell._tc.get_or_add_tcPr()
             tcBorders = parse_xml(
                 r'<w:tcBorders %s>'
-                r'  <w:bottom w:val="single" w:sz="6" w:space="0" w:color="475569"/>'
                 r'  <w:top w:val="none"/>'
                 r'  <w:left w:val="none"/>'
+                r'  <w:bottom w:val="single" w:sz="6" w:space="0" w:color="475569"/>'
                 r'  <w:right w:val="none"/>'
                 r'</w:tcBorders>' % nsdecls('w')
             )
-            tcPr.append(tcBorders)
-            shd = parse_xml(r'<w:shd %s w:fill="F1F5F9"/>' % nsdecls('w'))
-            tcPr.append(shd)
+            _insert_ordered(tcPr, tcBorders, _TCPR_ORDER)
+            shd = parse_xml(r'<w:shd %s w:val="clear" w:color="auto" w:fill="F1F5F9"/>' % nsdecls('w'))
+            _insert_ordered(tcPr, shd, _TCPR_ORDER)
 
 
 def _clean_mermaid_label(label: str) -> str:
@@ -926,10 +1100,26 @@ def _parse_mermaid_to_topology(mermaid_code: str):
     return nodes, edges
 
 
+def _is_non_flowchart_mermaid(mermaid_code: str) -> bool:
+    for line in (mermaid_code or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith("%%"):
+            continue
+        low = s.lower()
+        return any(low.startswith(pref) for pref in _NON_FLOWCHART_MERMAID_PREFIXES)
+    return False
+
+
 def _add_mermaid_flow_table(doc: Document, mermaid_code: str):
-    """把 Mermaid 流程图转换为符合标准规范的出版级【工艺/工程流程步骤与拓扑关系对照表】。"""
+    """把 Mermaid 流程图转换为出版级【工艺/工程流程步骤与拓扑关系对照表】（非流程图降级为等宽代码块，直接传行矩阵避免 `|` 截断）。"""
+    if _is_non_flowchart_mermaid(mermaid_code):
+        _add_code_block(doc, mermaid_code.strip())
+        return
+
     nodes, edges = _parse_mermaid_to_topology(mermaid_code)
     if not nodes:
+        if mermaid_code.strip():
+            _add_code_block(doc, mermaid_code.strip())
         return
 
     # 表格居中题注
@@ -942,10 +1132,17 @@ def _add_mermaid_flow_table(doc: Document, mermaid_code: str):
     c_run = caption_p.add_run("【表: 工艺/工程流程步骤与拓扑关系对照表】")
     _format_run(c_run, font_name='Times New Roman', east_asia='黑体', font_size=Pt(10.5), bold=True)
 
-    # 构造 Markdown 三线表格数据
-    table_lines = [
-        "| 序号 | 工序/环节名称 | 环节类型 | 前置/输入工序 | 承接/输出工序 | 流转说明与控制要点 |",
-        "| :---: | :--- | :---: | :--- | :--- | :--- |"
+    # 直接构造二维行矩阵与列对齐（彻底避免节点文本含 `|` 导致 Markdown 串拆列）
+    raw_rows: list[list[str]] = [
+        ["序号", "工序/环节名称", "环节类型", "前置/输入工序", "承接/输出工序", "流转说明与控制要点"]
+    ]
+    alignments = [
+        WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.LEFT,
+        WD_ALIGN_PARAGRAPH.CENTER,
+        WD_ALIGN_PARAGRAPH.LEFT,
+        WD_ALIGN_PARAGRAPH.LEFT,
+        WD_ALIGN_PARAGRAPH.LEFT,
     ]
 
     shape_type_names = {
@@ -988,20 +1185,19 @@ def _add_mermaid_flow_table(doc: Document, mermaid_code: str):
             out_str = "— (最终归宿)"
             notes_str = "完成该阶段工艺技术指标"
 
-        table_lines.append(f"| {seq} | {name} | {stype} | {in_str} | {out_str} | {notes_str} |")
+        raw_rows.append([str(seq), name, stype, in_str, out_str, notes_str])
         seq += 1
 
-    _add_table(doc, table_lines)
+    _add_table_from_rows(doc, raw_rows, alignments)
 
 
 def _add_table(doc: Document, table_lines: list):
-    """添加原生 Word 出版级标准三线表格（居中、淡灰表头加粗、跨页防断与表头跨页重复）。"""
-    raw_rows = []
-    alignments = []
+    """解析 Markdown 表格行并委托 _add_table_from_rows 生成原生出版级标准三线表格。"""
+    raw_rows: list[list[str]] = []
+    alignments: list = []
 
     for tl in table_lines:
         stripped = tl.strip()
-        # 识别分隔符行并提取列对齐方式
         if re.match(r'^\|[\s\-:|]+\|$', stripped):
             sep_cells = [c.strip() for c in stripped[1:-1].split('|')]
             alignments = []
@@ -1018,6 +1214,11 @@ def _add_table(doc: Document, table_lines: list):
         cells = [c.strip() for c in stripped[1:-1].split('|')]
         raw_rows.append(cells)
 
+    _add_table_from_rows(doc, raw_rows, alignments)
+
+
+def _add_table_from_rows(doc: Document, raw_rows: list[list[str]], alignments: list):
+    """由二维行矩阵 O(R·C) 渲染原生 Word 出版级标准三线表格（居中、淡灰表头加粗、跨页防断与表头跨页重复）。"""
     if not raw_rows:
         return
 
@@ -1028,44 +1229,42 @@ def _add_table(doc: Document, table_lines: list):
     has_header = len(raw_rows) > 1
     _set_three_line_table_borders(table, has_header=has_header)
 
-    # 跨页防断行 (w:cantSplit) 与表头跨页重复 (w:tblHeader)
-    for ri, row in enumerate(table.rows):
+    # 一次遍历同时设置跨页防断行/表头重复并填充单元格（彻底消除 table.cell(ri, ci) 的 O(R²·C) 退化）
+    for ri, (row, row_cells) in enumerate(zip(table.rows, raw_rows)):
         trPr = row._tr.get_or_add_trPr()
         trPr.append(parse_xml(r'<w:cantSplit %s/>' % nsdecls('w')))
-        if ri == 0 and has_header:
+        is_header = (ri == 0 and has_header)
+        if is_header:
             trPr.append(parse_xml(r'<w:tblHeader %s/>' % nsdecls('w')))
 
-    # 填充单元格
-    for ri, row_cells in enumerate(raw_rows):
-        is_header = (ri == 0 and has_header)
+        row_cells_obj = row.cells
         for ci, cell_text in enumerate(row_cells):
-            if ci < num_cols:
-                cell = table.cell(ri, ci)
-                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+            if ci >= num_cols:
+                break
+            cell = row_cells_obj[ci]
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
 
-                p = cell.paragraphs[0]
-                p.clear()
-                p.paragraph_format.line_spacing = 1.0
-                p.paragraph_format.space_before = Pt(0)
-                p.paragraph_format.space_after = Pt(0)
-                p.paragraph_format.first_line_indent = Pt(0)
+            p = cell.paragraphs[0]
+            p.clear()
+            p.paragraph_format.line_spacing = 1.0
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(0)
+            p.paragraph_format.first_line_indent = Pt(0)
 
-                # 对齐方式判定
-                if is_header:
-                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            if is_header:
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            else:
+                col_align = alignments[ci] if ci < len(alignments) and alignments[ci] is not None else None
+                if col_align is not None:
+                    p.alignment = col_align
+                elif re.match(r'^-?\d+(?:\.\d+)?%?$', cell_text):
+                    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
                 else:
-                    col_align = alignments[ci] if ci < len(alignments) and alignments[ci] is not None else None
-                    if col_align is not None:
-                        p.alignment = col_align
-                    elif re.match(r'^-?\d+(?:\.\d+)?%?$', cell_text):
-                        p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-                    else:
-                        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
-                # 填充文本与格式
-                east_asia = '黑体' if is_header else '仿宋'
-                font_size = Pt(10.5) if is_header else Pt(10)
-                _append_formatted_runs(p, cell_text, east_asia=east_asia, font_size=font_size, force_bold=is_header)
+            east_asia = '黑体' if is_header else '仿宋'
+            font_size = Pt(10.5) if is_header else Pt(10)
+            _append_formatted_runs(p, cell_text, east_asia=east_asia, font_size=font_size, force_bold=is_header)
 
 
 def _add_formatted_paragraph(doc: Document, text: str):
@@ -1130,8 +1329,42 @@ def _add_ref_item(doc: Document, prefix: str, text: str):
     _append_formatted_runs(p, text, east_asia='仿宋', font_size=Pt(10.5))
 
 
+def _add_code_block(doc: Document, code_text: str):
+    """添加等宽原样代码块段落（不解释行内 Markdown/LaTeX，合规 ECMA-376 pBdr/shd 顺序）。"""
+    p = doc.add_paragraph()
+    p.paragraph_format.left_indent = Pt(18)
+    p.paragraph_format.right_indent = Pt(18)
+    p.paragraph_format.first_line_indent = Pt(0)
+    p.paragraph_format.line_spacing = 1.15
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(4)
+    p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+    pPr = p._p.get_or_add_pPr()
+    pBdr = parse_xml(
+        r'<w:pBdr %s>'
+        r'  <w:top w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/>'
+        r'  <w:left w:val="single" w:sz="12" w:space="8" w:color="64748B"/>'
+        r'  <w:bottom w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/>'
+        r'  <w:right w:val="single" w:sz="4" w:space="4" w:color="CBD5E1"/>'
+        r'</w:pBdr>' % nsdecls('w')
+    )
+    _insert_ordered(pPr, pBdr, _PPR_ORDER)
+    shd = parse_xml(r'<w:shd %s w:val="clear" w:color="auto" w:fill="F8FAFC"/>' % nsdecls('w'))
+    _insert_ordered(pPr, shd, _PPR_ORDER)
+
+    run = p.add_run(_sanitize_xml_text(code_text))
+    _format_run(
+        run,
+        font_name='Consolas',
+        east_asia='仿宋',
+        font_size=Pt(9.5),
+        color=RGBColor(0x1E, 0x29, 0x3B),
+    )
+
+
 def _add_blockquote(doc: Document, text: str):
-    """添加出版级引用块：楷体 10.5pt，左右缩进 2 字符，淡灰边框与浅灰底纹。"""
+    """添加出版级引用块：楷体 10.5pt，左右缩进 2 字符，淡灰边框与浅灰底纹（严格遵守 ECMA-376 子元素顺序）。"""
     p = doc.add_paragraph()
     p.paragraph_format.left_indent = Pt(24)
     p.paragraph_format.right_indent = Pt(24)
@@ -1144,22 +1377,22 @@ def _add_blockquote(doc: Document, text: str):
     pPr = p._p.get_or_add_pPr()
     pBdr = parse_xml(
         r'<w:pBdr %s>'
-        r'  <w:left w:val="single" w:sz="24" w:space="8" w:color="94A3B8"/>'
         r'  <w:top w:val="none"/>'
-        r'  <w:right w:val="none"/>'
+        r'  <w:left w:val="single" w:sz="24" w:space="8" w:color="94A3B8"/>'
         r'  <w:bottom w:val="none"/>'
+        r'  <w:right w:val="none"/>'
         r'</w:pBdr>' % nsdecls('w')
     )
-    pPr.append(pBdr)
-    shd = parse_xml(r'<w:shd %s w:fill="F8FAFC"/>' % nsdecls('w'))
-    pPr.append(shd)
+    _insert_ordered(pPr, pBdr, _PPR_ORDER)
+    shd = parse_xml(r'<w:shd %s w:val="clear" w:color="auto" w:fill="F8FAFC"/>' % nsdecls('w'))
+    _insert_ordered(pPr, shd, _PPR_ORDER)
 
     _append_formatted_runs(p, text, east_asia='楷体', font_size=Pt(10.5), color=RGBColor(0x33, 0x41, 0x55))
 
 
 def _parse_inline_formatting(text: str) -> list:
-    """解析行内格式，返回 [(text, is_bold, is_italic), ...]。"""
-    pattern = re.compile(r'(\*\*(.+?)\*\*|\*(.+?)\*)')
+    """解析行内格式，返回 [(text, is_bold, is_italic), ...]（避免将 3 * 4 * 5 乘法表达式误判为斜体）。"""
+    pattern = re.compile(r'(\*\*(.+?)\*\*|\*(?!\s)(.+?)(?<!\s)\*)')
     result = []
     last_end = 0
 
@@ -1191,74 +1424,87 @@ _BODY_STARTERS = (
 )
 
 
-def _clean_heading_text(text: str) -> str:
-    """清理标题文字中的引号与特殊字符（保留句式终结符供句法判定）"""
+def _clean_heading_text(text: str, *, strict_zhiku: bool = False) -> str:
+    """仅对智库专报公文小节做纯化（去引号、中文语境加号转与）；常规工程标题保留引号、+ 与技术符号。"""
     s = text.strip()
+    is_zhiku_item = strict_zhiku or bool(re.match(r'^（[一二三四五六七八九十\d]+）', s))
+    if not is_zhiku_item:
+        return s
     s = re.sub(r'[""\'\'“”‘’]', '', s)
-    s = s.replace('+', '与').replace('＋', '与')
+    s = re.sub(r'(?<=[\u4e00-\u9fff])[+＋](?=[\u4e00-\u9fff])', '与', s)
     return s.strip()
 
 
-def _split_heading_and_body(heading_text: str, known_headings: list = None) -> tuple:
+def _split_heading_and_body(
+    heading_text: str,
+    known_headings: list = None,
+    *,
+    strict_zhiku: bool = False,
+) -> tuple:
     """严格解耦标题与可能粘连的正文内容：
-    返回 (pure_heading, remaining_body_text)。
-    若无粘连，remaining_body_text 为空。
+    返回 (pure_heading, remaining_body_text)。若无粘连，remaining_body_text 为空。
+    保护正常短标题（<=45 字且无句末标点）以及含单连字符 `-`（如 GB/T 50353-2013）的工程标题不被误切。
     """
     text = heading_text.strip()
     if not text:
         return "", ""
 
-    text = _clean_heading_text(text)
+    is_zhiku_item = strict_zhiku or bool(re.match(r'^（[一二三四五六七八九十\d]+）', text))
+    text = _clean_heading_text(text, strict_zhiku=strict_zhiku)
 
     # 1. 优先根据已知大纲标题库高精度匹配
     if known_headings:
         for kh in known_headings:
             if not kh or not isinstance(kh, str):
                 continue
-            kh_clean = _clean_heading_text(kh)
+            kh_clean = _clean_heading_text(kh, strict_zhiku=strict_zhiku)
             kh_escaped = re.escape(kh_clean)
             pat_prefix = r'(?:\d+(?:\.\d+)*\s+|（[一二三四五六七八九十\d]+）\s*|[一二三四五六七八九十]+[、\.\s]\s*)?'
-            m = re.match(rf'^({pat_prefix}{kh_escaped})\s*([:：，。—\-\s]*)(.*)$', text)
+            m = re.match(rf'^({pat_prefix}{kh_escaped})\s*([:：，。—\s]*)(.*)$', text)
             if m:
                 h_part = m.group(1).strip()
                 rest = m.group(3).strip()
-                # 仅当 rest 明确具备正文起始特征（以正文引导词开头、包含句号、或长度 > 25）时才拆分
                 if rest and (any(rest.startswith(s) for s in _BODY_STARTERS) or "。" in rest or len(rest) > 25):
                     return h_part, rest
                 elif not rest:
                     return h_part, ""
 
-    # 2. 检查多级编号与正文引导词解耦
+    # 2. 保护正常纯净标题（<=45 字且不含句末标点 [。！？；] 且不含冒号/破折号正文分隔），绝不因“项目/工程”等词误切
+    has_sentence_end = bool(re.search(r'[。！？；]', text))
     num_pat = r'^((?:\d+(?:\.\d+)*|（[一二三四五六七八九十\d]+）|[一二三四五六七八九十]+[、\.\s])\s*)?(.*)$'
     num_m = re.match(num_pat, text)
+    num_prefix = (num_m.group(1) or "") if num_m else ""
+    rest_title = num_m.group(2).strip() if num_m else text
+
+    # 2.1 显式冒号/长破折号分隔（绝不在单 ASCII `-` 处切分，保护 GB/T 50353-2013 / 2025-2030）
+    p_split = re.split(r'(?:[:：—\u2014\u2013]+|--+)\s*', rest_title, maxsplit=1)
+    if len(p_split) == 2 and 2 <= len(p_split[0]) <= 30 and p_split[1].strip():
+        rhs = p_split[1].strip()
+        if has_sentence_end or len(rhs) > 15 or any(rhs.startswith(s) for s in _BODY_STARTERS):
+            return f"{num_prefix}{p_split[0]}".strip(), rhs
+
+    if len(text) <= 45 and not has_sentence_end:
+        if is_zhiku_item and re.search(r'[,，]', text):
+            return re.sub(r'[,，]', '与', text), ""
+        return text, ""
+
+    # 2.2 含句末标点或超长粘连行：按正文引导词（如 本项目、目前、经调查）切分
     if num_m:
-        num_prefix = num_m.group(1) or ""
-        rest_title = num_m.group(2).strip()
-
-        # 2.1 冒号/破折号明确分隔
-        p_split = re.split(r'[:：—\-]\s*', rest_title, maxsplit=1)
-        if len(p_split) == 2 and 2 <= len(p_split[0]) <= 30:
-            return f"{num_prefix}{p_split[0]}".strip(), p_split[1].strip()
-
-        # 2.2 若包含正文起始主体词（如 本项目、目前、当前、根据、经调查 等）
         for starter in _BODY_STARTERS:
             idx = rest_title.find(starter)
             if 2 <= idx <= 30:
                 h = rest_title[:idx].strip()
                 b = rest_title[idx:].strip()
-                return f"{num_prefix}{h}".strip(), b
+                if len(b) >= 12 or "。" in b:
+                    return f"{num_prefix}{h}".strip(), b
 
-    # 3. 若长度 <= 40 且不包含句子标点，判定为纯标题
-    if len(text) <= 40 and not re.search(r'[，。；！？]', text):
-        return text, ""
-
-    # 4. 若有句号切分
+    # 3. 若有句号切分
     if num_m:
         p_split = re.split(r'。\s*', rest_title, maxsplit=1)
-        if len(p_split) == 2 and 2 <= len(p_split[0]) <= 30:
+        if len(p_split) == 2 and 2 <= len(p_split[0]) <= 30 and p_split[1].strip():
             return f"{num_prefix}{p_split[0]}".strip(), p_split[1].strip()
 
-    # 5. 若有逗号：仅在逗号后明显是正文起始时才拆分；若无正文起始特征，清洗为纯中文字符短语
+    # 4. 若有逗号：仅在逗号后明显是正文起始时才拆分
     if num_m:
         comma_idx = rest_title.find("，")
         if comma_idx != -1 and 2 <= comma_idx <= 25:
@@ -1266,9 +1512,9 @@ def _split_heading_and_body(heading_text: str, known_headings: list = None) -> t
             if any(b_cand.startswith(s) for s in _BODY_STARTERS) or "。" in b_cand or len(b_cand) > 30:
                 return f"{num_prefix}{rest_title[:comma_idx]}".strip(), b_cand
 
-    # 若未发生正文切分，清理标题内逗号为纯中文短语（去标点化）
-    clean_text = re.sub(r'[,，]', '与', text)
-    return clean_text, ""
+    if is_zhiku_item:
+        return re.sub(r'[,，]', '与', text), ""
+    return text, ""
 
 
 def _parse_md_line(line: str):

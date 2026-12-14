@@ -20,8 +20,6 @@ import unicodedata
 from pathlib import Path
 from typing import Protocol
 
-os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-
 _logger = logging.getLogger(__name__)
 
 # 持久持有 os.add_dll_directory 返回的句柄，防止被垃圾回收后目录注册失效
@@ -109,7 +107,8 @@ def preload_windows_ort_dlls(*, force: bool = False) -> list[str]:
                     continue
         if not loaded_this and not is_frozen:
             try:
-                ctypes.WinDLL(dll_name)
+                # 仅从 System32 搜索系统 VC++ 运行库，避免当前工作目录 DLL 劫持
+                ctypes.WinDLL(dll_name, winmode=0x00000800)
                 loaded.append(dll_name)
             except OSError:
                 continue
@@ -138,23 +137,59 @@ def _is_missing_fastembed_package(exc: BaseException) -> bool:
     return False
 
 
+_ORT_WINERRORS = frozenset({126, 127, 193, 1114})
+_NON_ORT_ERROR_NAMES = frozenset(
+    {"RequestException", "HTTPError", "URLError", "SSLError", "ConnectTimeout", "ReadTimeout"}
+)
+
+
 def _is_ort_native_load_failure(exc: BaseException) -> bool:
-    """判断是否为 onnxruntime 原生动态库初始化/指令集/Session 启动故障。"""
+    """判断是否为 onnxruntime 原生动态库初始化/指令集/Session 启动故障（不吞网络或文件系统错误）。"""
     if _is_missing_fastembed_package(exc):
         return False
-    if isinstance(exc, (ImportError, OSError)):
+
+    # 明确排除网络与常规文件系统权限/目录/超时故障，避免静默降级掩盖可恢复问题
+    if isinstance(
+        exc,
+        (
+            ConnectionError,
+            TimeoutError,
+            PermissionError,
+            IsADirectoryError,
+            NotADirectoryError,
+            FileExistsError,
+        ),
+    ):
+        return False
+    if any(cls.__name__ in _NON_ORT_ERROR_NAMES for cls in type(exc).__mro__):
+        return False
+
+    winerror = getattr(exc, "winerror", None)
+    if winerror in _ORT_WINERRORS:
         return True
+
     msg = str(exc).lower()
     keywords = (
         "onnxruntime",
+        "libonnxruntime",
         "dll load failed",
         "winerror 1114",
+        "winerror 126",
+        "winerror 127",
+        "winerror 193",
         "初始化例程失败",
         "initialization routine failed",
         "providers_shared",
         "illegal instruction",
     )
-    return any(k in msg for k in keywords)
+    if any(k in msg for k in keywords):
+        return True
+
+    if isinstance(exc, ModuleNotFoundError):
+        missing_root = (getattr(exc, "name", "") or "").split(".")[0]
+        if missing_root == "onnxruntime":
+            return True
+    return False
 
 
 class Embedder(Protocol):
@@ -331,6 +366,12 @@ class FastEmbedEmbedder:
             if specific_path:
                 self._model = TextEmbedding(model_name=self._model_name, specific_model_path=specific_path)
             else:
+                # 仅在需要在线下载模型且用户未自定义 HF_ENDPOINT 时提供国内镜像回退
+                if (
+                    "HF_ENDPOINT" not in os.environ
+                    and os.environ.get("FAIRYREPORT_HF_MIRROR", "1").strip().lower() not in ("0", "false", "no")
+                ):
+                    os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
                 cache_dir = str(Path(settings.engine_data_dir) / "models")
                 self._model = TextEmbedding(model_name=self._model_name, cache_dir=cache_dir)
         except Exception as exc:

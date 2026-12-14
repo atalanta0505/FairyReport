@@ -112,6 +112,8 @@ class ProjectVectorStore:
             }
             if embed_mode:
                 meta["embed_mode"] = str(embed_mode)
+            if "mtime_ns" in c and c["mtime_ns"] is not None:
+                meta["mtime_ns"] = int(c["mtime_ns"])
             metadatas.append(meta)
 
         self.collection.upsert(

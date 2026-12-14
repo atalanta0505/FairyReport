@@ -33,6 +33,17 @@ class ContextVerifyResponse(BaseModel):
     items: list[ConsistencyItem]
 
 
+def _convert_land_to_mu(val: str, unit: str) -> float:
+    """将常见用地面积单位统一换算为「亩」（1 公顷 = 1 万㎡ = 10000 ㎡ = 15 亩）。"""
+    num = float(val.replace(",", ""))
+    u = unit.strip().lower()
+    if u in ("公顷", "万平方米", "万㎡"):
+        return num * 15.0
+    if u in ("平方米", "㎡", "m²"):
+        return num * 0.0015
+    return num
+
+
 # 核心经济技术指标正则表达式库（支持常见的中文量纲与写法）
 INDICATOR_PATTERNS = [
     {
@@ -45,7 +56,7 @@ INDICATOR_PATTERNS = [
         "name": "建设用地",
         "regex": re.compile(r'(?:规划|建设|项目)?(?:用地面积|总用地面积|规划用地|净用地面积|净用地|占地面积|占地)[为是约：:\s]*([\d\.,]+)\s*(亩|公顷|万平方米|万㎡|㎡|m²|平方米)', re.I),
         "standard_unit": "亩",
-        "unit_converter": lambda val, unit: float(val.replace(',', '')) * 15 if unit == '公顷' else float(val.replace(',', ''))
+        "unit_converter": _convert_land_to_mu
     },
     {
         "name": "总建筑面积",
@@ -66,8 +77,14 @@ INDICATOR_PATTERNS = [
         "unit_converter": lambda val, unit: float(val.replace(',', ''))
     },
     {
+        "name": "所得税前财务内部收益率",
+        "regex": re.compile(r'(?:项目投资|全投资)?(?:所得税前|税前)(?:财务内部收益率|内部收益率|FIRR|IRR)[为是约：:\s]*([\d\.,]+)\s*%', re.I),
+        "standard_unit": "%",
+        "unit_converter": lambda val, unit: float(val.replace(',', ''))
+    },
+    {
         "name": "财务内部收益率",
-        "regex": re.compile(r'(?:项目投资|全投资|所得税后)?(?:财务内部收益率|内部收益率|FIRR|IRR)[为是约：:\s]*([\d\.,]+)\s*%', re.I),
+        "regex": re.compile(r'(?:项目投资|全投资)?(?:所得税后|税后)?(?:财务内部收益率|内部收益率|FIRR|IRR)[为是约：:\s]*([\d\.,]+)\s*%', re.I),
         "standard_unit": "%",
         "unit_converter": lambda val, unit: float(val.replace(',', ''))
     },
@@ -97,7 +114,7 @@ def _determine_occ_tag_and_baseline(param_name: str, snippet: str, section: str)
     """判断指标出现的业务上下文属性及是否属于本项目基准方案。"""
     combined = f"{section} {snippet}"
     if param_name == "总投资":
-        if re.search(r'(?:储备|谋划|重点项目|产业集群|全县|全省|全市|园区整体|上级资金)[^。！？]*?(?:个以上|[0-9]+个|850)', snippet):
+        if re.search(r'(?:储备|谋划|重点项目|产业集群|全县|全省|全市|园区整体|上级资金)[^。！？]*?(?:个以上|[0-9]+个|共[0-9]+项|总计)', snippet):
             return "地方储备库引用", False
         return "本项目估算", True
     if "营业收入" in param_name:
@@ -130,10 +147,10 @@ def extract_indicators_from_chapters(chapters: dict[str, str]) -> dict[str, list
         for rule in INDICATOR_PATTERNS:
             p_name = rule["name"]
             for m in rule["regex"].finditer(content):
-                # 如果是普通"财务内部收益率"，但前面紧跟着"资本金"，则留给"资本金财务内部收益率"规则匹配
+                # 普通/税后"财务内部收益率"：若前面紧跟"资本金"或"所得税前/税前"，交由专属规则匹配，防止税前税后互报冲突
                 if p_name == "财务内部收益率":
-                    prefix = content[max(0, m.start() - 10):m.start()]
-                    if "资本金" in prefix:
+                    prefix = content[max(0, m.start() - 12):m.start()]
+                    if any(tag in prefix for tag in ("资本金", "所得税前", "税前")):
                         continue
 
                 val_str = m.group(1)
@@ -189,6 +206,12 @@ def _is_approximately_equal(occ1: dict, occ2: dict) -> bool:
             decimals = len(raw.split('.')[1]) if '.' in raw else 0
             tol = 0.5 * (10 ** (-decimals))
             if abs(v1 - v2) <= tol + 0.0001:
+                return True
+        if o_big.get("unit") in ("公顷", "万平方米", "万㎡") and o_small.get("unit") in ("亩", "㎡", "m²", "平方米"):
+            raw = str(o_big.get("raw_val", "")).replace(',', '').strip()
+            decimals = len(raw.split('.')[1]) if '.' in raw else 0
+            tol = 0.5 * (10 ** (-decimals)) * 15.0
+            if abs(v1 - v2) <= tol + 0.05:
                 return True
 
     # 2. 通用相对误差容限 1.5%
@@ -368,23 +391,29 @@ def verify_citation_traceability(chapters: dict[str, str], project_materials: li
         except (ValueError, TypeError):
             seq = 0
 
-        # 检测空标签或破损标签
-        empty_tags = re.findall(r'【(?:源|标|网):\s*】', content)
+        # 检测空标签或破损标签（兼容半角与全角冒号）
+        empty_tags = re.findall(r'【(?:源|标|网)[:：]\s*】', content)
         if empty_tags:
             corrupted_markers.append((seq, "存在空内容引用标签 【源:】 或 【标:】"))
 
-        # 匹配标准引用
-        mats = re.findall(r'【源:(.+?)】', content)
+        # 匹配标准引用（兼容半角与全角冒号）
+        mats = re.findall(r'【源[:：](.+?)】', content)
         for m in mats:
-            material_refs.append({"seq": seq, "name": m.strip()})
+            name_clean = m.strip()
+            if name_clean:
+                material_refs.append({"seq": seq, "name": name_clean})
 
-        stds = re.findall(r'【标:(.+?)】', content)
+        stds = re.findall(r'【标[:：](.+?)】', content)
         for s in stds:
-            standard_refs.append({"seq": seq, "name": s.strip()})
+            name_clean = s.strip()
+            if name_clean:
+                standard_refs.append({"seq": seq, "name": name_clean})
 
-        webs = re.findall(r'【网:(.+?)】', content)
+        webs = re.findall(r'【网[:：](.+?)】', content)
         for w in webs:
-            web_refs.append({"seq": seq, "name": w.strip()})
+            name_clean = w.strip()
+            if name_clean:
+                web_refs.append({"seq": seq, "name": name_clean})
 
     total_citations = len(material_refs) + len(standard_refs) + len(web_refs)
 
@@ -403,20 +432,62 @@ def verify_citation_traceability(chapters: dict[str, str], project_materials: li
         ))
         item_idx += 1
 
-    # 2. 底稿比对核验
+    # 2. 底稿比对核验（当调用方传入 project_materials 列表时核对是否存在疑似编造/缺失底稿名）
     if material_refs:
         mat_names = sorted(list(set(x["name"] for x in material_refs)))
         mat_chs = sorted(list(set(x["seq"] for x in material_refs)))
-        items.append(ConsistencyItem(
-            id=f"CIT-PASS-{item_idx}",
-            type="citation",
-            status="pass",
-            severity="low",
-            title=f"工程底稿资料出处链清晰 ({len(mat_names)} 项引用)",
-            description=f"全书共引用 {len(mat_names)} 部项目原始底稿（如：{', '.join(mat_names[:3])}{'等' if len(mat_names) > 3 else ''}），跨 {len(mat_chs)} 个章节实现结论可溯源。",
-            affected_chapters=mat_chs
-        ))
-        item_idx += 1
+
+        unmatched_names: list[str] = []
+        unmatched_chs: set[int] = set()
+        if project_materials is not None:
+            norm_actual = [m.strip().lower() for m in project_materials if m and m.strip()]
+            norm_stems = [re.sub(r"\.[^.]+$", "", m) for m in norm_actual]
+
+            def _matches_project_material(cited: str) -> bool:
+                c_low = cited.strip().lower()
+                c_stem = re.sub(r"\.[^.]+$", "", c_low)
+                for actual, stem in zip(norm_actual, norm_stems):
+                    if c_low == actual or (c_stem and c_stem == stem):
+                        return True
+                    if len(c_stem) >= 4 and (c_stem in actual or stem in c_low):
+                        return True
+                return False
+
+            for ref in material_refs:
+                if not _matches_project_material(ref["name"]):
+                    if ref["name"] not in unmatched_names:
+                        unmatched_names.append(ref["name"])
+                    unmatched_chs.add(ref["seq"])
+
+        if unmatched_names:
+            items.append(ConsistencyItem(
+                id=f"CIT-UNVERIFIED-{item_idx}",
+                type="citation",
+                status="warning",
+                severity="high",
+                title=f"检测到 {len(unmatched_names)} 项未匹配到项目底稿库的来源引用",
+                description=(
+                    f"正文中引用了【源:{'】、【源:'.join(unmatched_names[:3])}"
+                    f"{'等' if len(unmatched_names) > 3 else ''}】，"
+                    "但在当前项目已导入的底稿文件列表中未找到对应文件，可能为改名、未入库或模型编造出处。"
+                ),
+                affected_chapters=sorted(unmatched_chs),
+                suggestion="请核对底稿文件名并在步骤 1 补传缺失资料，或修正正文中的【源:...】标记。"
+            ))
+            item_idx += 1
+
+        matched_count = len(mat_names) - len(unmatched_names)
+        if matched_count > 0 or project_materials is None:
+            items.append(ConsistencyItem(
+                id=f"CIT-PASS-{item_idx}",
+                type="citation",
+                status="pass",
+                severity="low",
+                title=f"工程底稿资料出处链清晰 ({matched_count if project_materials is not None else len(mat_names)} 项引用)",
+                description=f"全书共引用 {len(mat_names)} 部项目原始底稿（如：{', '.join(mat_names[:3])}{'等' if len(mat_names) > 3 else ''}），跨 {len(mat_chs)} 个章节实现结论可溯源。",
+                affected_chapters=mat_chs
+            ))
+            item_idx += 1
 
     # 3. 行业标准与规程比对核验
     if standard_refs:
@@ -463,11 +534,26 @@ def verify_citation_traceability(chapters: dict[str, str], project_materials: li
     return items
 
 
+def _detect_feasibility_stance(text: str) -> str:
+    """识别章节对项目可行性的结论立场：'negative' / 'positive' / 'none'。
+
+    先剔除“可行性研究/可行性报告/可行性分析”等文种名称，并对“不可行/不具备可行性”等否定语境做优先截击。
+    """
+    cleaned = re.sub(r"可行性(?:研究|报告|分析|论证|方案|评估)", "", text or "")
+    if re.search(r"(?:不具备可行性|不可行|非可行|未可行|暂不可行|尚不可行|缺乏可行性|不合理不可行|不建议实施)", cleaned):
+        return "negative"
+    if re.search(r"(?<![不非未否无暂尚])(?:切实可行|具备可行性|合理可行|经济可行|技术可行|完全可行|总体可行|结论建议)", cleaned):
+        return "positive"
+    if re.search(r"(?<![不非未否无暂尚])可行(?:性良好|。|，|；|！)", cleaned):
+        return "positive"
+    return "none"
+
+
 def verify_upstream_downstream_coherence(chapters: dict[str, str], report_type: str = "") -> list[ConsistencyItem]:
     """上下游章节逻辑呼应检查：
     - 检查是否存在空白/未生成的章节
-    - 核验第一章与末章可行性结论关键词是否呼应
-    - 章节数 >= 3 时给出基础链路完整性提示
+    - 核验第一章与末章可行性结论立场是否呼应或矛盾
+    - 仅当章节内容覆盖背景/方案/测算或结论等实质要素时给出链路完整性提示
     """
     items: list[ConsistencyItem] = []
     item_idx = 1
@@ -491,16 +577,33 @@ def verify_upstream_downstream_coherence(chapters: dict[str, str], report_type: 
         ))
         item_idx += 1
 
-    # 2. 检查第一章概述与末章结论呼应性
+    # 2. 检查第一章概述与末章结论呼应性（支持否定语境检测，防止“不可行”或“可行性研究”误判为通过）
     first_ch = chapters.get("1", "")
     last_seq = max(seqs) if seqs else 1
     last_ch = chapters.get(str(last_seq), "")
 
     if first_ch and last_seq > 1 and last_ch:
-        has_first_feasible = any(kw in first_ch for kw in ("切实可行", "可行", "具备可行性", "合理可行"))
-        has_last_feasible = any(kw in last_ch for kw in ("切实可行", "可行", "具备可行性", "合理可行", "结论建议"))
+        first_stance = _detect_feasibility_stance(first_ch)
+        last_stance = _detect_feasibility_stance(last_ch)
 
-        if has_first_feasible and has_last_feasible:
+        if (first_stance == "positive" and last_stance == "negative") or (
+            first_stance == "negative" and last_stance == "positive"
+        ):
+            items.append(ConsistencyItem(
+                id=f"LOGIC-CONFLICT-{item_idx}",
+                type="logic",
+                status="conflict",
+                severity="critical",
+                title="首尾章节可行性结论存在直接矛盾",
+                description=(
+                    f"第 1 章与第 {last_seq} 章对项目是否可行的定性判断相反（一处判定可行，另一处判定不可行/暂不可行），"
+                    "请统一全篇论证结论后再行导出。"
+                ),
+                affected_chapters=[1, last_seq],
+                suggestion="请核实核心评估结论，同步修订第 1 章总论概述与末章综合结论。"
+            ))
+            item_idx += 1
+        elif first_stance == "positive" and last_stance == "positive":
             items.append(ConsistencyItem(
                 id=f"LOGIC-PASS-{item_idx}",
                 type="logic",
@@ -511,7 +614,7 @@ def verify_upstream_downstream_coherence(chapters: dict[str, str], report_type: 
                 affected_chapters=[1, last_seq]
             ))
             item_idx += 1
-        elif has_first_feasible and not has_last_feasible:
+        elif first_stance == "positive" and last_stance == "none":
             items.append(ConsistencyItem(
                 id=f"LOGIC-WARN-{item_idx}",
                 type="logic",
@@ -524,19 +627,31 @@ def verify_upstream_downstream_coherence(chapters: dict[str, str], report_type: 
             ))
             item_idx += 1
 
-    # 3. 检查投资与工程分章联动
-    # 通常第 2~4 章涉及建设方案/规模，后续章节涉及投资估算
-    if len(seqs) >= 3:
-        items.append(ConsistencyItem(
-            id=f"LOGIC-INFO-{item_idx}",
-            type="logic",
-            status="pass",
-            severity="low",
-            title="上下游编制脉络与多专业协同自洽",
-            description=f"全书已贯通建设背景 → 建设规模方案 → 投资测算 → 结论与建议完整业务逻辑链条（共 {len(seqs)} 章）。",
-            affected_chapters=seqs[:3]
-        ))
-        item_idx += 1
+    # 3. 检查投资/规模/结论等上下游多专业实质联动（避免对无内容占位章无条件发 pass）
+    non_empty_seqs = [s for s in seqs if chapters.get(str(s), "").strip()]
+    if len(non_empty_seqs) >= 3 and not empty_seqs:
+        full_text = "\n".join(chapters.get(str(s), "") for s in non_empty_seqs)
+        signal_hits = sum(
+            1
+            for kw_group in (
+                ("背景", "总论", "概述", "必要性"),
+                ("规模", "方案", "用地", "选址", "技术", "布局"),
+                ("投资", "估算", "资金", "财务", "效益", "成本"),
+                ("结论", "建议", "可行", "措施", "风险"),
+            )
+            if any(k in full_text for k in kw_group)
+        )
+        if signal_hits >= 3:
+            items.append(ConsistencyItem(
+                id=f"LOGIC-INFO-{item_idx}",
+                type="logic",
+                status="pass",
+                severity="low",
+                title="上下游编制脉络与多专业协同自洽",
+                description=f"全书已贯通建设背景 → 建设规模方案 → 投资测算 → 结论与建议完整业务逻辑链条（共 {len(non_empty_seqs)} 章）。",
+                affected_chapters=non_empty_seqs[:3]
+            ))
+            item_idx += 1
 
     return items
 

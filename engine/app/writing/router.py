@@ -61,7 +61,7 @@ from .prompts import (
     TOP_P,
 )
 from .rag import query_rag
-from .refs import extract_chapter_refs, build_chapter_ref_section
+from .refs import build_chapter_ref_section, extract_chapter_refs, strip_fabricated_labels
 from .templates_loader import TemplatesNotInstalled
 from .writer import (
     ChapterWriter,
@@ -542,7 +542,7 @@ def chapter(req: ChapterRequest):
         req.project,
         chapter_title,
         include_generic=True,
-        include_web=True,
+        include_web=bool(req.include_web),
         topic=topic,
         report_name=rep_name,
         report_type=req.report_type,
@@ -554,6 +554,7 @@ def chapter(req: ChapterRequest):
             report_name=rep_name, chapter_budget=chapter_budget,
             is_summary=is_summary, chapter_seq=req.chapter_seq,
         )
+        content = strip_fabricated_labels(content, rag_context)
         if content and "## 📎 本章参考资料" not in content:
             refs = extract_chapter_refs(content, rag_context=rag_context, project_name=req.project)
             ref_sec = build_chapter_ref_section(refs)
@@ -565,13 +566,14 @@ def chapter(req: ChapterRequest):
 
 
 def _guard_sse(gen):
-    """统一捕获 SSE 流生成器内的 LLMError 与未预期异常，转换为标准 JSON 错误事件。"""
+    """统一捕获 SSE 流生成器内的 LLMError 与未预期异常，转换为标准 JSON 错误事件（隐藏内部异常栈与路径）。"""
     try:
         yield from gen
     except LLMError as e:
         yield _sse_json({"error": e.detail, "status": e.status_code})
-    except Exception as e:
-        yield _sse_json({"error": str(e), "status": 500})
+    except Exception:
+        _logger.exception("SSE 流式写作/审阅内部异常")
+        yield _sse_json({"error": "内部服务异常，请查看本地引擎日志", "status": 500})
 
 
 def _stream_llm_with_buffer(llm: LLMClient, messages: list[dict], temperature: float, raw_acc: list[str]):
@@ -586,16 +588,21 @@ def _stream_llm_with_buffer(llm: LLMClient, messages: list[dict], temperature: f
 
 def _stream_chapter(writer, llm, req, chapter_title,
                     chapter_budget, is_summary, topic):
-    """SSE 生成器：阶段事件 + 思考事件 + 透传 LLM chunks + 最终生成附带URL的参考资料段。"""
+    """SSE 生成器：阶段事件 + 思考事件 + 结构化 JSON 分片 + 剥离编造标签与规范化终态正文 + 附带URL参考资料段。"""
     def _inner():
-        yield _sse_stage("rag", "🔍 正在三源检索：工程底稿库 + 行业规程库 + 权威公开政策检索...")
+        rag_msg = (
+            "🔍 正在三源检索：工程底稿库 + 行业规程库 + 权威公开政策检索..."
+            if req.include_web
+            else "🔍 正在双源检索：工程底稿库 + 行业规程库（联网检索已按隐私默认关闭）..."
+        )
+        yield _sse_stage("rag", rag_msg)
 
         rep_name = getattr(req, "report_name", "") or req.project
         rag_context = query_rag(
             req.project,
             chapter_title,
             include_generic=True,
-            include_web=True,
+            include_web=bool(req.include_web),
             topic=topic,
             report_name=rep_name,
             report_type=getattr(req, "report_type", ""),
@@ -606,40 +613,41 @@ def _stream_chapter(writer, llm, req, chapter_title,
         prompt, system = writer._build_chapter_write_args(
             chapter_title, req.outline_md, req.predecessor_chapters,
             rag_context, topic, writing_hint=req.writing_hint,
-            report_name=req.project, chapter_budget=chapter_budget,
+            report_name=rep_name, chapter_budget=chapter_budget,
             is_summary=is_summary, chapter_seq=req.chapter_seq,
         )
 
         yield _sse_stage("reasoning", "🧠 大模型正在深度构思与组织专业工程论证与数据表格...")
 
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        full_content_parts = []
+        full_content_parts: list[str] = []
         for chunk in llm.chat_stream_iter(
             messages, temperature=TEMPERATURE_WRITING,
             frequency_penalty=FREQUENCY_PENALTY,
             presence_penalty=PRESENCE_PENALTY,
             top_p=TOP_P,
         ):
-            yield _sse_event(chunk)
             if chunk.startswith('{"type": "thought"'):
+                yield _sse_event(chunk)
                 continue
-            if chunk.startswith("{"):
-                try:
-                    c_obj = json.loads(chunk)
-                    if isinstance(c_obj, dict) and c_obj.get("type") == "chunk":
-                        full_content_parts.append(c_obj.get("chunk") or "")
-                        continue
-                except Exception:
-                    pass
             full_content_parts.append(chunk)
+            yield _sse_json({"type": "chunk", "chunk": chunk})
 
-        full_body = "".join(full_content_parts)
-        if full_body and "## 📎 本章参考资料" not in full_body:
-            refs = extract_chapter_refs(full_body, rag_context=rag_context, project_name=req.project)
+        raw_body = "".join(full_content_parts)
+        skeleton = _extract_chapter_skeleton(req.outline_md, req.chapter_seq) if req.outline_md else ""
+        cleaned_body = normalize_chapter_markdown(
+            strip_fabricated_labels(raw_body, rag_context),
+            skeleton=skeleton,
+            strict_zhiku_headings=req.report_type in DYNAMIC_OPINION_REPORT_TYPES,
+        )
+        if cleaned_body and "## 📎 本章参考资料" not in cleaned_body:
+            refs = extract_chapter_refs(cleaned_body, rag_context=rag_context, project_name=req.project)
             ref_sec = build_chapter_ref_section(refs)
             if ref_sec:
                 yield _sse_json({"type": "chunk", "chunk": "\n\n" + ref_sec})
+                cleaned_body = cleaned_body.rstrip() + "\n\n" + ref_sec
 
+        yield _sse_json({"type": "done", "text": cleaned_body})
         yield "data: [DONE]\n\n"
 
     return _guard_sse(_inner())
@@ -801,17 +809,35 @@ class OpenUrlRequest(BaseModel):
 
 @router.post("/writing/open-url")
 def open_url_endpoint(req: OpenUrlRequest):
-    """在系统默认浏览器中打开外部 HTTP/HTTPS 参考链接（严格校验协议前缀防伪协议注入）。"""
+    """在系统默认浏览器中打开外部公网 HTTP/HTTPS 参考链接（拦截伪协议、凭证伪装、内网与控制字符）。"""
+    import ipaddress
     from urllib.parse import urlparse
     import webbrowser
 
     u = (req.url or "").strip()
+    if not u or any(ord(ch) < 32 or ch.isspace() for ch in u):
+        return {"ok": False, "detail": "非法的 URL（包含控制或空白字符）"}
     parsed = urlparse(u)
-    if u and parsed.scheme in ("http", "https") and parsed.netloc:
-        try:
-            webbrowser.open(u)
-            return {"ok": True, "url": u}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"打开网页失败: {e}")
-    return {"ok": False, "detail": "非法的 URL（仅允许 http/https 协议）"}
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        parsed.scheme not in ("http", "https")
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return {"ok": False, "detail": "非法的 URL（仅允许无凭证公网 http/https 协议）"}
+    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal", ".localhost")):
+        return {"ok": False, "detail": "禁止通过该接口打开本地或内网地址"}
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        if not ip.is_global:
+            return {"ok": False, "detail": "禁止通过该接口打开非公网 IP 地址"}
+    except ValueError:
+        pass
+    try:
+        webbrowser.open(u)
+        return {"ok": True, "url": u}
+    except Exception as e:
+        _logger.warning("打开外部网页失败: %s", e)
+        raise HTTPException(status_code=500, detail="打开网页失败") from e
 

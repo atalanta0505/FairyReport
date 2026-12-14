@@ -11,10 +11,12 @@
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
 import logging
 import os
 import re
+import time
 from urllib.parse import quote, unquote, urlparse
 
 import httpx
@@ -73,12 +75,26 @@ _DEFAULT_WEB_HEADERS = {
 # ═══════════════════════════════════════════════════════════════
 
 
-def is_authoritative_domain(netloc: str) -> bool:
-    """判定域名是否属于真实合法网站，且严格非黑名单自媒体/论坛/非权威站点。"""
-    if not netloc:
+def _is_non_public_host(host: str) -> bool:
+    """拦截 localhost / 内网域名及私网、回环、链路本地等非公网 IP 字面量。"""
+    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal", ".localhost")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        return not ip.is_global
+    except ValueError:
         return False
-    host = netloc.lower().split(":")[0].strip()
+
+
+def is_authoritative_domain(netloc: str) -> bool:
+    """判定域名是否属于真实合法公网网站，且严格非黑名单自媒体/论坛/非权威站点。"""
+    if not netloc or "@" in netloc:
+        return False
+    parsed = urlparse(f"http://{netloc.strip()}")
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host or "." not in host:
+        return False
+    if _is_non_public_host(host):
         return False
 
     # 严格黑名单拦截（含子域名）
@@ -90,12 +106,20 @@ def is_authoritative_domain(netloc: str) -> bool:
 
 
 def is_authoritative_url(url: str) -> bool:
-    """判定 URL 是否为合法且非黑名单的网页链接。"""
+    """判定 URL 是否为合法公网、无凭证伪装、非百度跳转且非黑名单的网页链接。"""
     if not url or not url.startswith(("http://", "https://")):
         return False
     try:
         parsed = urlparse(url)
-        return is_authoritative_domain(parsed.netloc)
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host or "." not in host or _is_non_public_host(host):
+            return False
+        # 拒绝未解析目标站点的百度加密跳转链接（可能指向百家号/知乎等黑名单站点）
+        if host in ("www.baidu.com", "baidu.com") and parsed.path.startswith("/link"):
+            return False
+        return is_authoritative_domain(host)
     except Exception:
         return False
 
@@ -451,9 +475,13 @@ def _search_tavily(query: str, api_key: str, timeout: float, max_results: int = 
 
 
 def _search_zero_key(query: str, timeout: float, max_results: int = 5) -> list[dict]:
-    """执行国内免 Key 权威搜索聚合（百度第 1 优先，Bing/DuckDuckGo 备用兜底）。"""
+    """执行国内免 Key 权威搜索聚合（百度第 1 优先，Bing/DuckDuckGo 备用兜底，全局共享总超时预算）。"""
     results: list[dict] = []
     seen_urls: set[str] = set()
+    deadline = time.monotonic() + max(0.5, float(timeout))
+
+    def _remaining() -> float:
+        return deadline - time.monotonic()
 
     def _add_items(items: list[dict]):
         for it in items:
@@ -463,24 +491,28 @@ def _search_zero_key(query: str, timeout: float, max_results: int = 5) -> list[d
                 results.append(it)
 
     # 1. 第一优先级：百度免 Key 检索
-    try:
-        baidu_items = _search_baidu(query, timeout=timeout, max_results=max_results)
-        _add_items(baidu_items)
-    except Exception as e:
-        _logger.debug("百度检索尝试失败: %s", e)
+    rem = _remaining()
+    if rem > 0.1:
+        try:
+            baidu_items = _search_baidu(query, timeout=rem, max_results=max_results)
+            _add_items(baidu_items)
+        except Exception as e:
+            _logger.debug("百度检索尝试失败: %s", e)
 
     # 2. 第二优先级：Bing 备用通道
-    if len(results) < max_results:
+    rem = _remaining()
+    if len(results) < max_results and rem > 0.1:
         try:
-            bing_items = _search_bing(query, timeout=timeout, max_results=max_results)
+            bing_items = _search_bing(query, timeout=rem, max_results=max_results)
             _add_items(bing_items)
         except Exception as e:
             _logger.debug("Bing 检索尝试失败: %s", e)
 
     # 3. 第三优先级：DuckDuckGo 备用通道
-    if len(results) < max_results:
+    rem = _remaining()
+    if len(results) < max_results and rem > 0.1:
         try:
-            ddg_items = _search_duckduckgo(query, timeout=timeout, max_results=max_results)
+            ddg_items = _search_duckduckgo(query, timeout=rem, max_results=max_results)
             _add_items(ddg_items)
         except Exception as e:
             _logger.debug("DuckDuckGo 检索尝试失败: %s", e)

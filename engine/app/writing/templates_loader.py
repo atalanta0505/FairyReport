@@ -7,11 +7,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
+import threading
 from pathlib import Path
 
 from ..generic.store import GenericStore
 from .prompts import TEMPLATE_MAP
+
+_logger = logging.getLogger(__name__)
+_CACHE_LOCK = threading.RLock()
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -36,14 +41,14 @@ def _find_builtin_templates_dir() -> Path | None:
 
 
 def _templates_dir() -> Path:
-    """返回可用的 templates 目录（优先已安装知识包，否则回退至本地内置目录）；均不存在则抛异常。"""
+    """返回可用的 templates 目录（优先已安装知识包，若包缺失 templates 则回退至本地内置目录）；均不存在则抛异常。"""
     state = GenericStore._read_state()
     if state and state.get("version"):
         vdir = GenericStore._version_dir(state["version"])
         tdir = vdir / "templates"
-        if tdir.is_dir():
+        if tdir.is_dir() and any(tdir.glob("*.json")):
             return tdir
-        raise TemplatesNotInstalled("通用知识包缺少 templates 目录")
+        _logger.warning("已安装通用知识包 %s 缺少有效 templates 目录，自动回退至内置模板库", state["version"])
 
     builtin = _find_builtin_templates_dir()
     if builtin is not None:
@@ -67,7 +72,7 @@ def _current_version() -> str | None:
 
 
 def _ensure_cache_fresh() -> None:
-    """版本变化时清缓存。"""
+    """版本变化时清缓存（调用方需持有 _CACHE_LOCK）。"""
     v = _current_version()
     if v != _cache_version:
         _cache.clear()
@@ -80,37 +85,44 @@ def _cache_version_set(v: str | None) -> None:
 
 
 def load_template(report_type: str) -> dict | None:
-    """加载指定报告类型的模板 JSON；未装返回 None 由调用方判定。
+    """加载指定报告类型的模板 JSON；未装或文件损坏返回 None 由调用方判定。
 
     注：未装时静默返回 None（与现版 _load_template 一致），由调用方决定是否报 409。
     """
-    try:
-        _ensure_cache_fresh()
-    except Exception:
-        return None
+    with _CACHE_LOCK:
+        try:
+            _ensure_cache_fresh()
+        except Exception:
+            return None
 
-    if report_type in _cache:
-        return _cache[report_type]
+        if report_type in _cache:
+            return _cache[report_type]
 
-    filename = TEMPLATE_MAP.get(report_type)
-    if not filename:
-        _cache[report_type] = None
-        return None
+        filename = TEMPLATE_MAP.get(report_type)
+        if not filename:
+            _cache[report_type] = None
+            return None
 
-    try:
-        tdir = _templates_dir()
-    except TemplatesNotInstalled:
-        _cache[report_type] = None
-        return None
+        try:
+            tdir = _templates_dir()
+        except TemplatesNotInstalled:
+            _cache[report_type] = None
+            return None
 
-    tpath = tdir / filename
-    if not tpath.exists():
-        _cache[report_type] = None
-        return None
-    with open(tpath, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    _cache[report_type] = data
-    return data
+        tpath = tdir / filename
+        if not tpath.exists():
+            _cache[report_type] = None
+            return None
+        try:
+            with open(tpath, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("template root must be a JSON object")
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            _logger.warning("读取模板文件损坏或失败 %s: %s", tpath, exc)
+            return None
+        _cache[report_type] = data
+        return data
 
 
 def get_word_limit(report_type: str) -> int:
@@ -198,7 +210,13 @@ def get_writing_order(report_type: str, total_chapters: int = 0) -> list[int]:
         # 3. 中间主体章节（2 <= seq < max_s）
         body = [c["seq"] for c in chs if 1 < c.get("seq", 0) < max_s]
 
-        order = non_first + body + non_last + first_summary + last_summary
+        # 保序去重，防止单章模板（max_s == 1）重复返回 [1, 1]
+        seen_seq: set[int] = set()
+        order: list[int] = []
+        for s in non_first + body + non_last + first_summary + last_summary:
+            if s not in seen_seq:
+                seen_seq.add(s)
+                order.append(s)
         if order:
             return order
 
