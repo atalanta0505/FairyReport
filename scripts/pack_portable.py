@@ -89,11 +89,6 @@ def main():
             dirs_exist_ok=True,
         )
     
-    # 拷贝 15 类报告专属 Word 模板包
-    pattern_src = os.path.join(repo_root, "pattern")
-    if os.path.exists(pattern_src):
-        shutil.copytree(pattern_src, os.path.join(stage_dir, "pattern"), dirs_exist_ok=True)
-
     # 拷贝 15 类报告内置 JSON 大纲模板包（开箱即用，无需云端同步）
     templates_src = os.path.join(repo_root, "generic_knowledge", "templates")
     if os.path.exists(templates_src):

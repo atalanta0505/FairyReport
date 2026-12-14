@@ -195,10 +195,6 @@ def build():
 
     # 离线向量模型由 pack_portable.py 直接置于外层 data/fastembed_models/，
     # 不再压入 --onefile 内部，避免每次启动解压上百 MB 模型至 %TEMP% 拖慢启动速度。
-    # 添加 Word 报告专属模板包 (若存在)
-    pattern_dir = REPO_ROOT / "pattern"
-    if pattern_dir.exists():
-        cmd.extend(["--add-data", f"{pattern_dir}{sep}pattern"])
     # 添加内置 15 类报告 JSON 模板库 (若存在)
     templates_dir = REPO_ROOT / "generic_knowledge" / "templates"
     if templates_dir.exists():

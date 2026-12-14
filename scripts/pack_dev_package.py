@@ -167,11 +167,7 @@ def main():
     print("  -> 拷贝 generic_knowledge/ ...")
     safe_copy_tree(REPO_ROOT / "generic_knowledge", STAGE_DIR / "generic_knowledge")
 
-    # (4) 15 类国家级出版模板
-    print("  -> 拷贝 pattern/ (15 类标准 Word 模板) ...")
-    safe_copy_tree(REPO_ROOT / "pattern", STAGE_DIR / "pattern")
-
-    # (5) 开发与构建脚本
+    # (4) 开发与构建脚本
     print("  -> 拷贝 scripts/ ...")
     safe_copy_tree(REPO_ROOT / "scripts", STAGE_DIR / "scripts")
 

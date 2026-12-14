@@ -630,26 +630,15 @@ def test_export_default_blank_metadata(tmp_path):
     assert "updateFields" not in doc.settings.element.xml
 
 
-def test_export_15_pattern_templates_exist():
-    """验证根目录下 pattern/ 文件夹中完备提供全部 15 种报告类型的标准 Word 模板。"""
-    from pathlib import Path
+def test_export_15_report_templates_exist():
+    """验证 generic_knowledge/templates/ 完备提供全部 15 种报告类型的标准 JSON 蓝图。"""
     from engine.app.writing.prompts import REPORT_TYPES
-
-    root_dir = Path(__file__).resolve().parents[2]
-    pattern_dir = root_dir / "pattern"
-    assert pattern_dir.is_dir(), "根目录必须包含 pattern 文件夹"
+    from engine.app.writing.templates_loader import load_template
 
     for rt in REPORT_TYPES:
-        safe_name = rt.replace("/", "_")
-        tpl_path = pattern_dir / f"{safe_name}.docx"
-        assert tpl_path.is_file(), f"缺少报告类型模板: {tpl_path.name}"
-        # 验证模板包含必要结构
-        doc = Document(str(tpl_path))
-        assert len(doc.sections) == 3, f"模板 {tpl_path.name} 需包含封面、目录、正文 3 个节"
-        paras = [p.text for p in doc.paragraphs]
-        assert "编制单位：" in paras
-        assert "编制资质：" in paras
-        assert "编制时间：" in paras
-        assert "updateFields" not in doc.settings.element.xml
+        tpl = load_template(rt)
+        assert tpl is not None, f"缺少报告类型模板: {rt}"
+        assert tpl.get("chapters"), f"模板 {rt} 缺少 chapters 定义"
+        assert tpl.get("outline_md"), f"模板 {rt} 缺少 outline_md 定义"
 
 

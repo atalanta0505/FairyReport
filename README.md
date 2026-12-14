@@ -171,7 +171,7 @@ pip install -e ".[rag]" -i https://pypi.tuna.tsinghua.edu.cn/simple
 <details>
 <summary>展开查看内置支持的 15 类主流专业报告模板清单</summary>
 
-内置模板位于 `generic_knowledge/templates/` 与 `pattern/`，开箱即用：
+内置模板位于 `generic_knowledge/templates/`，开箱即用：
 1. **可行性研究报告**（目标 50,000 字）
 2. **初步可行性研究报告**（预可行性研究）
 3. **项目建议书**（立项申报）

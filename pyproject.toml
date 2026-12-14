@@ -54,9 +54,9 @@ fairyreport-engine = "engine.app.main:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["engine*", "generic_knowledge*", "pattern*"]
+include = ["engine*", "generic_knowledge*"]
 exclude = ["engine.tests*"]
 namespaces = true
 
 [tool.setuptools.package-data]
-"*" = ["*.json", "*.docx"]
+"*" = ["*.json"]

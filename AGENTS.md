@@ -14,6 +14,3 @@
 ## 验证
 - 全量门禁一条命令：`powershell -NoProfile -File scripts\verify.ps1`（5 项，约 90 秒；`-Fast` 跳过前端构建，`-Only <id>` 只跑指定项）。
 - 行为变化补最小目标测试。交付时说明：改了什么、跑了什么、结果如何。
-
-## 历史
-- 早期 Planner-Maker-Checker 三角色流程与逐轮工件保留在 `docs/dev-flow/tasks/` 作记录，**不再是必须遵循的流程**。
