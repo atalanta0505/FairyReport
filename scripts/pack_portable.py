@@ -2,13 +2,32 @@
 打包绿色便携版 dist/FairyReport-Local-v<version>-Windows-x64.zip
 版本号取自 desktop/package.json，避免多处硬编码漂移。
 """
+import argparse
+import hashlib
 import json
 import os
 import shutil
-import zipfile
 import time
+import zipfile
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest().upper()
+
 
 def main():
+    parser = argparse.ArgumentParser(description="打包 FairyReport Windows 绿色便携版 ZIP")
+    parser.add_argument(
+        "--allow-no-model",
+        action="store_true",
+        help="允许在缺少 data/fastembed_models 离线模型时继续打包（默认严格阻断，防止产出降级发布包）",
+    )
+    args = parser.parse_args()
+
     start = time.time()
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(repo_root, "desktop", "package.json"), encoding="utf-8") as f:
@@ -79,40 +98,62 @@ def main():
     if not os.path.exists(desktop_exe) or os.path.getsize(desktop_exe) < 1 * 1024 * 1024:
         raise RuntimeError("FairyReport.exe 不存在或体积异常 (< 1MB)，请先编译 Tauri Release！")
 
-    # 拷贝离线快速向量模型 data/fastembed_models（若存在），使接收方上传底稿时 100% 离线秒级向量化
+    # 拷贝离线快速向量模型 data/fastembed_models，确保接收方 100% 离线秒级向量化
     model_src = os.path.join(repo_root, "data", "fastembed_models")
-    if os.path.exists(model_src) and os.path.exists(os.path.join(model_src, "model_optimized.onnx")):
+    onnx_file = os.path.join(model_src, "model_optimized.onnx")
+    if os.path.exists(onnx_file):
         print("  拷贝离线向量嵌入模型 data/fastembed_models/ ...")
         shutil.copytree(
             model_src,
             os.path.join(stage_dir, "data", "fastembed_models"),
             dirs_exist_ok=True,
         )
-    
-    # 拷贝 15 类报告内置 JSON 大纲模板包（开箱即用，无需云端同步）
-    templates_src = os.path.join(repo_root, "generic_knowledge", "templates")
-    if os.path.exists(templates_src):
-        shutil.copytree(
-            templates_src,
-            os.path.join(stage_dir, "generic_knowledge", "templates"),
-            dirs_exist_ok=True,
+    elif not args.allow_no_model:
+        raise RuntimeError(
+            f"缺少离线向量模型 {onnx_file}！请先下载或缓存离线 fastembed 模型，或显式传入 --allow-no-model。"
         )
+    else:
+        print("  警告：已启用 --allow-no-model，本次便携包不含离线向量模型。")
 
-    # 拷贝使用说明：指南 Word/Markdown 版与 MCP 接入指南
+    # 拷贝 15 类报告内置 JSON 大纲模板包（严格校验 >=15 份模板 JSON）
+    templates_src = os.path.join(repo_root, "generic_knowledge", "templates")
+    template_jsons = (
+        [f for f in os.listdir(templates_src) if f.endswith(".json")]
+        if os.path.isdir(templates_src)
+        else []
+    )
+    if len(template_jsons) < 15:
+        raise RuntimeError(
+            f"内置报告模板不完整：在 {templates_src} 仅找到 {len(template_jsons)} 份 JSON（要求 >= 15）。"
+        )
+    shutil.copytree(
+        templates_src,
+        os.path.join(stage_dir, "generic_knowledge", "templates"),
+        dirs_exist_ok=True,
+    )
+
+    # 拷贝使用说明：指南 Word/Markdown 版与 MCP 接入指南（必需文件缺失时报错阻断）
     guide_dir = os.path.join(stage_dir, "使用说明")
     os.makedirs(guide_dir, exist_ok=True)
-    for src_name, dst_name in (
+    required_guides = (
         ("FairyReport_快速上手操作指南.docx", "FairyReport_快速上手操作指南.docx"),
         ("FairyReport_用户操作手册.docx", "FairyReport_用户操作手册.docx"),
         ("BEGINNER_GUIDE.md", "BEGINNER_GUIDE.md"),
         ("USER_GUIDE.md", "USER_GUIDE.md"),
         ("MCP_GUIDE.md", "MCP接入指南.md"),
-    ):
+    )
+    missing_guides = []
+    for src_name, dst_name in required_guides:
         src = os.path.join(repo_root, "docs", src_name)
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(guide_dir, dst_name))
         else:
-            print(f"  提示：未找到 {src}，已跳过")
+            missing_guides.append(src)
+    if missing_guides:
+        raise RuntimeError(
+            "缺少以下使用说明文档，请先运行指南导出脚本后再打包：\n  - "
+            + "\n  - ".join(missing_guides)
+        )
 
     # 更新历史（与 Release / 网站同一份来源）
     changelog = os.path.join(repo_root, "CHANGELOG.md")
@@ -129,12 +170,13 @@ def main():
 2. 双击运行「FairyReport.exe」即可直接进入五步编制工作台（免注册、免登录、完全免费使用）。
    （首次启动时若出现 Windows Defender 安全拦截提示，点击“更多信息” -> “仍要运行”即可）
 
-【模型与 API Key 设置（支持国内外主流厂商）】
+【模型与 API Key 设置（开放 BYOK，支持国内外 15+ 主流平台及本地模型）】
 1. 进入工作台后，点击右上角「设置」按钮。
-2. 原生支持国内外主流大模型接口：
-   - 国内平台：DeepSeek、通义千问（DashScope）、Kimi（Moonshot）、硅基流动（SiliconFlow）等；
-   - 国际平台：OpenAI（GPT 系列）、Anthropic Claude（原生 /v1/messages）、Google Gemini、OpenRouter 等。
-3. 填入 Base URL 与 API Key 后（仅保存在您本地，绝不上云），点击「🔄 获取最新模型」即可动态拉取厂商最新模型列表，或手动填写任意自定义模型 ID。
+2. 内置完整供应商目录（支持任意 OpenAI 兼容 / Anthropic 原生协议）：
+   - 国内平台：DeepSeek、阿里通义千问（DashScope）、智谱 BigModel、月之暗面 Kimi、火山引擎方舟、硅基流动、腾讯混元、百度千帆、MiniMax 等；
+   - 国际平台：OpenAI（GPT / o 系列）、Anthropic Claude（原生 /v1/messages）、Google Gemini、xAI Grok、OpenRouter 等；
+   - 本地免 Key 推理：Ollama、LM Studio / vLLM 等，以及任意自定义 OpenAI 兼容网关。
+3. API Key 仅经 Windows DPAPI 加密后保存在本机，绝不上云；联网检索默认关闭以保护涉密底稿，可在设置页按需开启。
 
 【方式二：零 Python 环境接入 MCP Server（供桌面端 AI Agent 调用）】
 本便携包内的 fairyreport-engine.exe 已内置标准 MCP Server，无需安装 Python 或任何依赖，
@@ -188,7 +230,12 @@ def main():
                 
     shutil.rmtree(stage_dir, ignore_errors=True)
     size_mb = os.path.getsize(zip_path) / (1024 * 1024)
+    digest = sha256_file(zip_path)
+    checksum_path = os.path.join(dist_dir, "SHA256SUMS.txt")
+    with open(checksum_path, "w", encoding="utf-8") as cf:
+        cf.write(f"{digest}  {os.path.basename(zip_path)}\n")
     print(f"打包完成！文件大小: {size_mb:.1f} MB，耗时: {time.time() - start:.1f} 秒")
+    print(f"SHA256: {digest} (已写入 {checksum_path})")
 
 if __name__ == "__main__":
     main()

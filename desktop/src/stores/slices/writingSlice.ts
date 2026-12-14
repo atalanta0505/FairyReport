@@ -2,6 +2,7 @@ import * as engineApi from "../../lib/engineApi";
 import type { LLMConfig } from "../../lib/engineApi";
 import { extractOutlineHeadings, normalizeMarkdown } from "../../lib/markdown";
 import { loadChaptersFromLocal, saveChaptersToLocal } from "../projectStorage";
+import { useSettingsStore } from "../settings";
 import type { ChapterRunStatus, ProjectStoreState } from "./types";
 
 export function createWritingSlice(state: ProjectStoreState) {
@@ -244,6 +245,13 @@ export function createWritingSlice(state: ProjectStoreState) {
       }
     };
 
+    let includeWeb = false;
+    try {
+      includeWeb = useSettingsStore().includeWebSearch;
+    } catch {
+      includeWeb = false;
+    }
+
     return new Promise<void>((resolve, reject) => {
       const stop = engineApi.streamChapterWriting(
         baseUrl,
@@ -257,6 +265,7 @@ export function createWritingSlice(state: ProjectStoreState) {
           topic: targetName,
           predecessor_chapters,
           writing_hint: hint || "",
+          include_web: includeWeb,
         },
         (chunk) => {
           if (targetName && currentProject.value?.name !== targetName) return;
@@ -264,7 +273,7 @@ export function createWritingSlice(state: ProjectStoreState) {
           chapters.value = { ...chapters.value, [seq]: cur + chunk };
           flushLocalChaptersDebounced();
         },
-        async () => {
+        async (finalText?: string) => {
           clearWritingTimer();
           clearLocalThrottle();
           writingProgress.value = null;
@@ -277,7 +286,7 @@ export function createWritingSlice(state: ProjectStoreState) {
           }
 
           chapterStatuses.value[seq] = "completed";
-          const rawText = chapters.value[seq] || "";
+          const rawText = finalText && finalText.trim().length > 0 ? finalText : (chapters.value[seq] || "");
           const known = extractOutlineHeadings(outlineMd.value);
           const normalized = normalizeMarkdown(rawText, known);
           chapters.value = { ...chapters.value, [seq]: normalized };

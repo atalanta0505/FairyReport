@@ -6,7 +6,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 function log(msg: string) {
   try {
-    invoke("log_from_js", { msg });
+    void Promise.resolve(invoke("log_from_js", { msg })).catch(() => {
+      /* ignore in plain browser mode */
+    });
   } catch {
     /* ignore */
   }

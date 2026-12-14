@@ -9,6 +9,7 @@ import sys
 import warnings
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _RESERVED_WIN_NAMES = frozenset({
@@ -83,7 +84,7 @@ class Settings(BaseSettings):
     """引擎运行配置；所有项均可通过系统环境变量或 .env 文件覆盖。"""
 
     # ── 数据目录 ──
-    engine_data_dir: str = ""
+    engine_data_dir: str = Field(default_factory=_default_engine_data_dir)
 
     # ── 分块参数 ──
     chunk_size: int = 800
@@ -101,6 +102,7 @@ class Settings(BaseSettings):
     deepseek_base_url: str = ""
     deepseek_model: str = ""
     openai_api_key: str = ""
+    tavily_api_key: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -135,7 +137,9 @@ class Settings(BaseSettings):
         return self.project_dir(name) / "vector"
 
 
-settings = Settings(engine_data_dir=_default_engine_data_dir())
+settings = Settings()
+if not settings.engine_data_dir:
+    settings.engine_data_dir = _default_engine_data_dir()
 
 # 确保 chunk_size > 0 且 0 <= overlap < size，防止分段切片死循环
 if settings.chunk_size <= 0:

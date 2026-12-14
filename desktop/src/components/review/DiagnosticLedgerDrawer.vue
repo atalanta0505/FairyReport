@@ -95,12 +95,16 @@ const emit = defineEmits<{
                 <div class="issue-tag-group">
                   <span class="severity-pill" :class="issue.severity || 'medium'">
                     {{
-                      issue.severity === "critical"
+                      issue.severity === "critical" || issue.severity === "error"
                         ? "🔴 严重"
                         : issue.severity === "high"
                         ? "🟠 重大"
+                        : issue.severity === "warning"
+                        ? "🟠 警告"
                         : issue.severity === "medium"
                         ? "🟡 一般"
+                        : issue.severity === "suggestion"
+                        ? "🔵 建议"
                         : "🔵 提示"
                     }}
                   </span>
@@ -182,13 +186,21 @@ const emit = defineEmits<{
                 <span
                   class="num-consistent-pill"
                   :class="{
-                    'is-inconsistent': !numItem.is_consistent && numItem.status === 'abnormal',
+                    'is-inconsistent':
+                      numItem.status === 'abnormal' || numItem.is_consistent === false,
+                    'is-pending':
+                      numItem.status === 'pending' ||
+                      (numItem.status !== 'normal' &&
+                        numItem.status !== 'abnormal' &&
+                        numItem.is_consistent === undefined),
                   }"
                 >
                   {{
-                    numItem.is_consistent || numItem.status === "normal"
+                    numItem.status === "normal" || numItem.is_consistent === true
                       ? "✓ 数值自洽"
-                      : "⚠️ 数值存疑"
+                      : numItem.status === "abnormal" || numItem.is_consistent === false
+                      ? "✕ 数值矛盾"
+                      : "⏳ 待复核"
                   }}
                 </span>
               </div>
@@ -373,6 +385,27 @@ const emit = defineEmits<{
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
+  background: #f1f5f9;
+  color: #334155;
+}
+.severity-pill.critical,
+.severity-pill.error {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.severity-pill.high,
+.severity-pill.warning {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.severity-pill.medium {
+  background: #fef9c3;
+  color: #a16207;
+}
+.severity-pill.low,
+.severity-pill.suggestion {
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 .dim-pill {
   background: #f1f5f9;
@@ -456,6 +489,10 @@ const emit = defineEmits<{
 .num-consistent-pill.is-inconsistent {
   background: #fee2e2;
   color: #991b1b;
+}
+.num-consistent-pill.is-pending {
+  background: #fef3c7;
+  color: #b45309;
 }
 .num-values-row {
   display: flex;

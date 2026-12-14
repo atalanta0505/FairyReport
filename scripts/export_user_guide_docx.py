@@ -3,6 +3,7 @@
 
 用法：python scripts/export_user_guide_docx.py
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -31,10 +32,8 @@ from export_beginner_guide_docx import (  # noqa: E402
 )
 
 MD_PATH = DOCS_DIR / "USER_GUIDE.md"
-OUTPUTS = [
-    DOCS_DIR / "FairyReport_用户操作手册.docx",
-    REPO_ROOT / "dist" / "FairyReport_用户操作手册.docx",
-]
+OUTPUT_DOCS = DOCS_DIR / "FairyReport_用户操作手册.docx"
+OUTPUT_DIST = REPO_ROOT / "dist" / "FairyReport_用户操作手册.docx"
 
 
 def cover(doc: Document, subtitle: str):
@@ -107,8 +106,14 @@ def toc_from_markdown(doc: Document, markdown_text: str):
     p_line.paragraph_format.space_after = Pt(18)
     format_run(p_line.add_run("―" * 32), font_size=Pt(9), color=RGBColor(0xCB, 0xD5, 0xE1))
 
+    in_fence = False
     for raw in markdown_text.splitlines():
         line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
         if line.startswith("## ") and line[3:].strip() != "目录":
             text, is_h1 = line[3:].strip(), True
         elif line.startswith("### "):
@@ -161,7 +166,7 @@ def body_section(doc: Document, header_text: str):
     sec._sectPr.append(parse_xml(r'<w:pgNumType %s w:start="1"/>' % nsdecls("w")))
 
 
-def build():
+def build(also_dist: bool = False):
     markdown_text = MD_PATH.read_text(encoding="utf-8")
     doc = Document()
     cover(doc, "用户操作手册")
@@ -169,11 +174,15 @@ def build():
     body_section(doc, f"FairyReport 智能报告编制应用 · 用户操作手册 (v{app_version()})")
     render_markdown(doc, markdown_text)
 
-    for out in OUTPUTS:
+    outputs = [OUTPUT_DOCS] + ([OUTPUT_DIST] if also_dist else [])
+    for out in outputs:
         out.parent.mkdir(parents=True, exist_ok=True)
         doc.save(str(out))
         print(f"已导出: {out} ({out.stat().st_size / 1024:.0f} KB)")
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description="导出《用户操作手册》Word 文档")
+    parser.add_argument("--also-dist", action="store_true", help="同时同步一份到 dist/ 目录")
+    args = parser.parse_args()
+    build(also_dist=args.also_dist)

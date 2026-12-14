@@ -1,18 +1,49 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { useSettingsStore, DEFAULT_ENGINE_URL, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL } from "../stores/settings";
+import { computed, onUnmounted, ref } from "vue";
+import {
+  LLM_PROVIDERS,
+  detectProviderIdFromUrl,
+  getProviderById,
+} from "../lib/llmProviders";
+import {
+  DEFAULT_ENGINE_URL,
+  DEFAULT_LLM_BASE_URL,
+  DEFAULT_LLM_MODEL,
+  useSettingsStore,
+} from "../stores/settings";
 import { useEngineStore } from "../stores/engine";
 
 const settings = useSettingsStore();
 const engine = useEngineStore();
 
 const saved = ref(false);
+const saveError = ref("");
 const testingEngine = ref(false);
 const engineTestResult = ref<string>("");
 const fetchingModels = ref(false);
 const testingLlm = ref(false);
 const modelFetchMsg = ref<string>("");
 const customModel = ref(false);
+let savedTimer: ReturnType<typeof setTimeout> | null = null;
+
+const cnProviders = LLM_PROVIDERS.filter((p) => p.region === "cn");
+const intlProviders = LLM_PROVIDERS.filter((p) => p.region === "intl");
+const localAndCustomProviders = LLM_PROVIDERS.filter(
+  (p) => p.region === "local" || p.region === "custom",
+);
+
+const activeProvider = computed(() => getProviderById(settings.llmProviderId));
+
+function onSelectProvider(e: Event) {
+  const pid = (e.target as HTMLSelectElement).value;
+  customModel.value = pid === "custom";
+  modelFetchMsg.value = "";
+  settings.selectProvider(pid);
+}
+
+function onBaseUrlInput() {
+  settings.llmProviderId = detectProviderIdFromUrl(settings.llmBaseUrl);
+}
 
 function onPickModel(e: Event) {
   const picked = (e.target as HTMLSelectElement).value;
@@ -24,9 +55,18 @@ function onPickModel(e: Event) {
 }
 
 async function onSave() {
-  await settings.save();
-  saved.value = true;
-  setTimeout(() => (saved.value = false), 2000);
+  saveError.value = "";
+  try {
+    await settings.save();
+    saved.value = true;
+    if (savedTimer) clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => {
+      saved.value = false;
+      savedTimer = null;
+    }, 2000);
+  } catch (err: any) {
+    saveError.value = err?.message || "保存设置失败";
+  }
 }
 
 function onResetEngine() {
@@ -34,11 +74,12 @@ function onResetEngine() {
 }
 
 function onResetLlmBase() {
-  settings.llmBaseUrl = DEFAULT_LLM_BASE_URL;
+  settings.llmBaseUrl = activeProvider.value?.baseUrl || DEFAULT_LLM_BASE_URL;
 }
 
 function onResetLlmModel() {
-  settings.llmModel = DEFAULT_LLM_MODEL;
+  settings.llmModel = activeProvider.value?.defaultModel || DEFAULT_LLM_MODEL;
+  customModel.value = false;
 }
 
 async function onFetchModels() {
@@ -90,11 +131,22 @@ async function onTestEngine() {
     testingEngine.value = false;
   }
 }
+
+onUnmounted(() => {
+  if (savedTimer) {
+    clearTimeout(savedTimer);
+    savedTimer = null;
+  }
+});
 </script>
 
 <template>
   <div class="settings-wrap">
     <h2>系统设置</h2>
+
+    <div v-if="settings.secretDecryptWarning" class="decrypt-warn-banner" role="alert">
+      🔑 {{ settings.secretDecryptWarning }}
+    </div>
 
     <section class="group">
       <h3>核心引擎连接</h3>
@@ -115,33 +167,76 @@ async function onTestEngine() {
           v-if="engineTestResult"
           class="field-hint"
           :class="{
-            ok: engineTestResult.includes('成功') || engineTestResult.includes('就绪'),
-            err: engineTestResult.includes('失败') || engineTestResult.includes('未检测'),
+            ok: engineTestResult.startsWith('✅'),
+            err: engineTestResult.startsWith('❌'),
           }"
         >
           {{ engineTestResult }}
         </p>
         <p class="field-desc">
-          💡 提示：默认留空为<strong>本地优先引擎模式</strong>（项目工程底稿与数据库存储于本机磁盘；推理接口可对接单位内网私有化模型网关或合规商用模型服务）。
+          💡 提示：默认留空为<strong>本地优先引擎模式</strong>（项目工程底稿与数据库存储于本机磁盘；推理接口可对接任意国内外模型平台或单位内网私有化模型网关）。
         </p>
       </div>
     </section>
 
     <section class="group">
-      <h3>大模型推理服务配置（兼容 OpenAI 协议）</h3>
+      <h3>大模型服务商配置（开放 BYOK · 兼容 OpenAI / Anthropic / 本地私有化）</h3>
+
       <div class="field">
-        <label>API Key</label>
-        <input v-model="settings.llmKey" type="password" placeholder="sk-..." />
+        <label for="llm-provider-select">模型服务商（快速预设，可随时自定义地址与模型）</label>
+        <select
+          id="llm-provider-select"
+          :value="settings.llmProviderId"
+          @change="onSelectProvider"
+        >
+          <optgroup label="国内主流大模型平台">
+            <option v-for="p in cnProviders" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </optgroup>
+          <optgroup label="国际主流大模型平台">
+            <option v-for="p in intlProviders" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </optgroup>
+          <optgroup label="本地私有化与自定义网关">
+            <option v-for="p in localAndCustomProviders" :key="p.id" :value="p.id">
+              {{ p.name }}
+            </option>
+          </optgroup>
+        </select>
+        <p v-if="activeProvider?.note" class="field-desc">💡 {{ activeProvider.note }}</p>
       </div>
+
       <div class="field">
-        <label>Base URL (OpenAI 兼容)</label>
+        <label for="llm-api-key">
+          API Key
+          <span v-if="activeProvider && !activeProvider.requiresApiKey" class="opt-tag">（本地部署可留空）</span>
+        </label>
+        <input
+          id="llm-api-key"
+          v-model="settings.llmKey"
+          type="password"
+          :placeholder="activeProvider?.keyPlaceholder || 'sk-...'"
+          autocomplete="off"
+        />
+        <p class="field-desc">
+          🔒 密钥仅保存在本机并由 Windows DPAPI 当前用户凭据加密落盘，绝不上传至任何第三方服务器。
+        </p>
+      </div>
+
+      <div class="field">
+        <label for="llm-base-url">Base URL（支持 OpenAI 兼容或 Anthropic 原生协议）</label>
         <div class="row">
-          <input v-model="settings.llmBaseUrl" type="text" placeholder="https://api.deepseek.com" />
-          <button class="ghost" @click="onResetLlmBase">默认</button>
+          <input
+            id="llm-base-url"
+            v-model="settings.llmBaseUrl"
+            type="text"
+            placeholder="https://api.openai.com/v1"
+            @input="onBaseUrlInput"
+          />
+          <button class="ghost" @click="onResetLlmBase">恢复预设</button>
         </div>
       </div>
+
       <div class="field">
-        <label>模型选择（下拉为已知模型，亦可选「自定义」手输 ID；右侧可拉取官方最新列表）</label>
+        <label>模型选择（支持一键拉取厂商最新模型列表，或切换「自定义」手输任意模型 ID）</label>
         <div class="row">
           <select v-if="!customModel" :value="settings.llmModel" @change="onPickModel">
             <option v-for="m in settings.availableModels" :key="m" :value="m">{{ m }}</option>
@@ -149,13 +244,17 @@ async function onTestEngine() {
               v-if="settings.llmModel && !settings.availableModels.includes(settings.llmModel)"
               :value="settings.llmModel"
             >
-              {{ settings.llmModel }}（当前值，不在已知清单）
+              {{ settings.llmModel }}（当前值，自定义 ID）
             </option>
             <option value="__custom__">自定义模型 ID…</option>
           </select>
           <template v-else>
-            <input v-model="settings.llmModel" type="text" placeholder="deepseek-flash" />
-            <button class="ghost" @click="customModel = false">选已有</button>
+            <input
+              v-model="settings.llmModel"
+              type="text"
+              placeholder="输入任意模型 ID（如 gpt-4.1 / qwen-max / ep-xxx）"
+            />
+            <button class="ghost" @click="customModel = false">选列表</button>
           </template>
           <button class="ghost" @click="onResetLlmModel">默认</button>
           <button class="ghost" :disabled="fetchingModels || testingLlm" @click="onFetchModels">
@@ -178,21 +277,45 @@ async function onTestEngine() {
       </div>
     </section>
 
+    <section class="group">
+      <h3>隐私与检索边界</h3>
+      <label class="toggle-row">
+        <input v-model="settings.includeWebSearch" type="checkbox" />
+        <span>
+          <strong>允许写作时启用外部公开政策联网检索</strong>
+          <small class="toggle-desc">
+            默认关闭（纯本地双源 RAG，工程项目信息零外发）。开启后写作时会自动对企业名与内部编号脱敏后再检索公开政务政策。
+          </small>
+        </span>
+      </label>
+    </section>
+
     <div class="actions">
       <button class="primary" @click="onSave">保存设置</button>
       <span v-if="saved" class="saved">已保存</span>
+      <span v-if="saveError" class="field-hint err">{{ saveError }}</span>
     </div>
   </div>
 </template>
 
 <style scoped>
 .settings-wrap {
-  max-width: 560px;
+  max-width: 640px;
   margin: 0 auto;
   padding: 24px;
 }
 h2 {
   margin: 0 0 20px;
+}
+.decrypt-warn-banner {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .group {
   margin-bottom: 24px;
@@ -215,20 +338,29 @@ h2 {
   color: #555;
   margin-bottom: 4px;
 }
-.field input {
+.opt-tag {
+  color: #0284c7;
+  font-weight: 500;
+}
+.field input,
+.field select {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid #ddd;
   border-radius: 6px;
   box-sizing: border-box;
   font-size: 14px;
+  background: #fff;
 }
 .row {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
-.row input {
+.row input,
+.row select {
   flex: 1;
+  min-width: 180px;
 }
 .ghost {
   padding: 8px 12px;
@@ -236,6 +368,26 @@ h2 {
   border-radius: 6px;
   background: #fff;
   cursor: pointer;
+}
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  color: #1e293b;
+  cursor: pointer;
+}
+.toggle-row input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+}
+.toggle-desc {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
 }
 .actions {
   display: flex;

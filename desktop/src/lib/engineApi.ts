@@ -336,6 +336,7 @@ export interface ChapterStreamRequest {
   topic?: string;
   predecessor_chapters?: Record<string, string>;
   writing_hint?: string;
+  include_web?: boolean;
 }
 
 /** 获取项目持久化大纲数据 */
@@ -618,7 +619,7 @@ export function streamChapterWriting(
   baseUrl: string,
   req: ChapterStreamRequest,
   onChunk: (chunk: string) => void,
-  onDone: () => void,
+  onDone: (finalText?: string) => void,
   onError: (err: Error) => void,
   onProgress?: (event: WritingProgressEvent) => void,
 ): () => void {
@@ -626,11 +627,11 @@ export function streamChapterWriting(
   const { signal } = controller;
   let doneCalled = false;
   let sawTerminal = false;
-  const notifyDone = () => {
+  const notifyDone = (finalText?: string) => {
     sawTerminal = true;
     if (!doneCalled) {
       doneCalled = true;
-      onDone();
+      onDone(finalText);
     }
   };
 
@@ -649,13 +650,11 @@ export function streamChapterWriting(
             onProgress?.({ type: "chunk", chunk });
             onChunk(chunk);
           },
-          onDoneSignal: notifyDone,
+          onDoneSignal: () => notifyDone(),
           onDoneObject: (parsed) => {
-            if (typeof parsed.text === "string" && parsed.text.length > 0 && !doneCalled) {
-              // 兼容服务端在 done 事件下发标准化终态正文
-              onProgress?.({ type: "chunk", chunk: "" });
-            }
-            notifyDone();
+            const cleanedText =
+              typeof parsed.text === "string" && parsed.text.length > 0 ? parsed.text : undefined;
+            notifyDone(cleanedText);
           },
         },
       );

@@ -76,6 +76,8 @@ def get_target_triple() -> str:
     machine = platform.machine().lower()
 
     if system == "windows":
+        if "arm" in machine or "aarch64" in machine:
+            return "aarch64-pc-windows-msvc"
         return "x86_64-pc-windows-msvc"
     elif system == "darwin":
         if "arm" in machine or "aarch64" in machine:
@@ -221,11 +223,20 @@ def build():
             sys.exit(1)
         print(f"[+] 校验构建机 VC++ 运行库版本通过: {msvcp_path} ({'.'.join(map(str, ver_tuple))})")
 
+        missing_dlls = []
         for dll_name in _VC_RUNTIME_DLL_NAMES:
             dll_src = sys32 / dll_name
             if dll_src.is_file():
                 cmd.extend(["--add-binary", f"{dll_src}{sep}."])
                 cmd.extend(["--add-binary", f"{dll_src}{sep}onnxruntime/capi"])
+            else:
+                missing_dlls.append(str(dll_src))
+        if missing_dlls:
+            print(
+                "[!] 缺少必要的微软 VC++ 运行库 DLL（打包后在目标机加载 onnxruntime 将失败）：\n  - "
+                + "\n  - ".join(missing_dlls)
+            )
+            sys.exit(1)
 
         poison_keywords = (
             "hwaudiodriver",

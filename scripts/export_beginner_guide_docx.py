@@ -2,6 +2,8 @@
 FairyReport 快速上手操作指南 — 出版级 Word (.docx) 排版与导出工具
 """
 
+import argparse
+from datetime import datetime
 import json
 import re
 from pathlib import Path
@@ -152,7 +154,7 @@ def create_cover_page(doc: Document):
         cell = features_table.cell(0, idx)
         cell.width = col_widths[idx]
         cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-        shd = parse_xml(rf'<w:shd {nsdecls("w")} w:fill="F8FAFC"/>')
+        shd = parse_xml(rf'<w:shd {nsdecls("w")} w:val="clear" w:fill="F8FAFC"/>')
         cell._tc.get_or_add_tcPr().append(shd)
 
         p = cell.paragraphs[0]
@@ -182,7 +184,7 @@ def create_cover_page(doc: Document):
         ("受众定位", "零技术背景业务人员 · 投资与工程咨询规划师"),
         ("配图说明", "系统真实操作界面截屏"),
         ("交付标准", "出版级公文排版 · 行业现行工程咨询规范"),
-        ("发布日期", "2026 年 09 月"),
+        ("发布日期", datetime.now().strftime("%Y 年 %m 月")),
     ]
     for label, val in meta_info:
         p_meta = doc.add_paragraph()
@@ -197,8 +199,8 @@ def create_cover_page(doc: Document):
         format_run(r_val, font_name="Times New Roman", east_asia="仿宋", font_size=Pt(10.5), color=COLOR_TITLE)
 
 
-def create_toc_page(doc: Document):
-    """构建静态可视化目录页（Section 2，当前使用预置目录项列表，未插入 Word TOC 域）。"""
+def create_toc_page(doc: Document, markdown_text: str):
+    """构建动态可视化目录页（Section 2，标题直接提取自 Markdown 正文的二级/三级标题）。"""
     toc_sec = doc.add_section(WD_SECTION.NEW_PAGE)
     apply_margins(toc_sec)
     toc_sec.header.is_linked_to_previous = False
@@ -223,23 +225,24 @@ def create_toc_page(doc: Document):
     r_line = p_line.add_run("―" * 32)
     format_run(r_line, font_size=Pt(9), color=RGBColor(0xCB, 0xD5, 0xE1))
 
-    # 可视化目录项列表
-    toc_items = [
-        ("【前言】系统定位与编制效能概述", True, 0),
-        ("【第一篇】快速入门与核心概念", True, 0),
-        ("1. 软件启动与登录", False, 1),
-        ("2. 五步端到端工作流水线", False, 1),
-        ("【第二篇】五步全流程图文操作指引（附真实界面）", True, 0),
-        ("步骤 1：项目与资料 —— 资料留空直接起草", False, 1),
-        ("步骤 2：模板与大纲 —— 锁定标准骨架", False, 1),
-        ("步骤 3：章节写作 —— 智能流式生成与规范排版", False, 1),
-        ("步骤 4：审阅修改 —— 多维专家规程质检", False, 1),
-        ("步骤 5：成果导出 —— 自洽性核验与出版级交付", False, 1),
-        ("【第三篇】日常使用常见问题解答（FAQ）", True, 0),
-        ("Q1：智库专报是否必须上传项目资料文件？", False, 1),
-        ("Q2：使用本系统是否需要编写大模型提示词？", False, 1),
-        ("Q3：导出的 Word 文档是否支持后续二次编辑？", False, 1),
-    ]
+    # 从 Markdown 源文动态提取目录项（忽略围栏代码块中的 #）
+    toc_items: list[tuple[str, bool, int]] = []
+    in_fence = False
+    for raw in markdown_text.splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("## "):
+            title = _clean_inline(line[3:])
+            if title and title != "目录":
+                toc_items.append((title, True, 0))
+        elif line.startswith("### "):
+            title = _clean_inline(line[4:])
+            if title:
+                toc_items.append((title, False, 1))
 
     for title, is_h1, level in toc_items:
         p_item = doc.add_paragraph()
@@ -400,7 +403,7 @@ def add_image_with_caption(doc: Document, img_path: Path, caption: str):
 
     cell = table.cell(0, 0)
     cell.width = Cm(15.4)
-    shd = parse_xml(rf'<w:shd {nsdecls("w")} w:fill="FAFAFA"/>')
+    shd = parse_xml(rf'<w:shd {nsdecls("w")} w:val="clear" w:fill="FAFAFA"/>')
     cell._tc.get_or_add_tcPr().append(shd)
 
     p_img = cell.paragraphs[0]
@@ -453,7 +456,7 @@ def add_callout_box(doc: Document, title: str, points: list):
 
     cell = table.cell(0, 0)
     cell.width = Cm(15.4)
-    shd = parse_xml(rf'<w:shd {nsdecls("w")} w:fill="{COLOR_CALLOUT_BG}"/>')
+    shd = parse_xml(rf'<w:shd {nsdecls("w")} w:val="clear" w:fill="{COLOR_CALLOUT_BG}"/>')
     cell._tc.get_or_add_tcPr().append(shd)
 
     # 标题行
@@ -546,6 +549,53 @@ def _add_md_table(doc: Document, rows: list):
     spacer.paragraph_format.space_after = Pt(4)
 
 
+_ALERT_TITLES = {
+    "[!TIP]": "实用技巧",
+    "[!NOTE]": "补充说明",
+    "[!IMPORTANT]": "重要提示",
+    "[!WARNING]": "注意事项",
+    "[!CAUTION]": "风险警示",
+}
+
+
+def add_code_block(doc: Document, code_lines: list[str]):
+    """以等宽字体浅灰底纹框渲染代码或命令示例，避免静默丢弃。"""
+    if not code_lines:
+        return
+    table = doc.add_table(rows=1, cols=1)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tblPr = table._tbl.tblPr
+    tblPr.append(
+        parse_xml(
+            rf'<w:tblBorders {nsdecls("w")}>'
+            rf'  <w:top w:val="single" w:sz="4" w:space="0" w:color="{COLOR_BORDER}"/>'
+            rf'  <w:bottom w:val="single" w:sz="4" w:space="0" w:color="{COLOR_BORDER}"/>'
+            rf'  <w:left w:val="single" w:sz="12" w:space="0" w:color="{COLOR_BORDER}"/>'
+            rf'  <w:right w:val="single" w:sz="4" w:space="0" w:color="{COLOR_BORDER}"/>'
+            rf'</w:tblBorders>'
+        )
+    )
+    cell = table.cell(0, 0)
+    cell.width = Cm(15.4)
+    cell._tc.get_or_add_tcPr().append(
+        parse_xml(rf'<w:shd {nsdecls("w")} w:val="clear" w:fill="F8FAFC"/>')
+    )
+    p = cell.paragraphs[0]
+    p.paragraph_format.first_line_indent = Pt(0)
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(4)
+    p.paragraph_format.line_spacing = 1.15
+    format_run(
+        p.add_run("\n".join(code_lines)),
+        font_name="Consolas",
+        east_asia="仿宋",
+        font_size=Pt(9),
+        color=COLOR_TITLE,
+    )
+    sp = doc.add_paragraph()
+    sp.paragraph_format.space_after = Pt(4)
+
+
 def render_markdown(doc: Document, markdown_text: str):
     """把指南 Markdown 渲染进正文（跳过 H1 与目录页）。"""
     lines = markdown_text.splitlines()
@@ -577,15 +627,25 @@ def render_markdown(doc: Document, markdown_text: str):
             i += 1
             continue
 
+        if line.startswith("#### "):
+            text = _clean_inline(line[5:])
+            if text:
+                add_heading_3(doc, text)
+            i += 1
+            continue
+
         if line.startswith("```"):
+            lang = line[3:].strip().lower()
             i += 1
             block = []
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 block.append(lines[i])
                 i += 1
             i += 1
-            if block and block[0].strip().lower() == "mermaid":
-                add_body_paragraph(doc, "（架构示意图：请参见网页版文档中的流程图。）")
+            if lang == "mermaid":
+                add_body_paragraph(doc, "（架构示意图：请参见网页版或 Markdown 文档中的 Mermaid 流程图。）")
+            elif block:
+                add_code_block(doc, block)
             continue
 
         if line.startswith("|"):
@@ -618,9 +678,15 @@ def render_markdown(doc: Document, markdown_text: str):
                     quote.append(item)
                 i += 1
             if quote:
-                title = _clean_inline(quote[0])
+                raw_first = quote[0].strip()
+                if raw_first.upper() in _ALERT_TITLES:
+                    title = _ALERT_TITLES[raw_first.upper()]
+                    body_items = quote[1:]
+                else:
+                    title = _clean_inline(raw_first)
+                    body_items = quote[1:]
                 points = []
-                for extra in quote[1:]:
+                for extra in body_items:
                     prefix, content = _split_row(extra)
                     points.append(prefix + content if prefix else content)
                 add_callout_box(doc, title, points)
@@ -636,22 +702,22 @@ def render_markdown(doc: Document, markdown_text: str):
         i += 1
 
 
-def build_beginner_guide_docx():
-    """主构建函数：正文依据 docs/BEGINNER_GUIDE.md 渲染，封面与目录页使用脚本预置结构生成出版级 Word。"""
+def build_beginner_guide_docx(also_dist: bool = False):
+    """主构建函数：正文与目录均依据 docs/BEGINNER_GUIDE.md 动态渲染生成出版级 Word。"""
     print("开始构建 FairyReport 快速上手操作指南 Word 文档...")
+    guide_md = (DOCS_DIR / "BEGINNER_GUIDE.md").read_text(encoding="utf-8")
     doc = Document()
 
     # 1. 封面 (Section 1)
     create_cover_page(doc)
 
-    # 2. 目录页 (Section 2)
-    create_toc_page(doc)
+    # 2. 动态目录页 (Section 2)
+    create_toc_page(doc, guide_md)
 
     # 3. 正文节 (Section 3)
     init_body_section(doc)
 
     # ── 正文内容：渲染 docs/BEGINNER_GUIDE.md（唯一内容来源）──
-    guide_md = (DOCS_DIR / "BEGINNER_GUIDE.md").read_text(encoding="utf-8")
     render_markdown(doc, guide_md)
 
     # 保存文档
@@ -659,14 +725,17 @@ def build_beginner_guide_docx():
     doc.save(str(OUTPUT_DOCX_DOCS))
     print(f"成功导出文档至: {OUTPUT_DOCX_DOCS}")
 
-    # 同时备份到 dist 目录方便分发
-    REPO_ROOT.joinpath("dist").mkdir(parents=True, exist_ok=True)
-    doc.save(str(OUTPUT_DOCX_DIST))
-    print(f"成功同步文档至: {OUTPUT_DOCX_DIST}")
+    if also_dist:
+        REPO_ROOT.joinpath("dist").mkdir(parents=True, exist_ok=True)
+        doc.save(str(OUTPUT_DOCX_DIST))
+        print(f"成功同步文档至: {OUTPUT_DOCX_DIST}")
 
     size_kb = OUTPUT_DOCX_DOCS.stat().st_size / 1024
     print(f"文档大小: {size_kb:.1f} KB")
 
 
 if __name__ == "__main__":
-    build_beginner_guide_docx()
+    parser = argparse.ArgumentParser(description="导出《快速上手操作指南》Word 文档")
+    parser.add_argument("--also-dist", action="store_true", help="同时同步一份到 dist/ 目录")
+    args = parser.parse_args()
+    build_beginner_guide_docx(also_dist=args.also_dist)

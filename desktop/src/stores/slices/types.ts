@@ -79,4 +79,5 @@ export interface ProjectStoreState {
   updatingGeneric: Ref<boolean>;
   error: Ref<string | null>;
   isWritingAnyChapter: ComputedRef<boolean>;
+  isBusy: ComputedRef<boolean>;
 }

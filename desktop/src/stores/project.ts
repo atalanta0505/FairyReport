@@ -84,6 +84,16 @@ export const useProjectStore = defineStore("project", () => {
     );
   });
 
+  const isBusy = computed(() => {
+    return (
+      isWritingAnyChapter.value ||
+      reviewingSeq.value !== null ||
+      batchReviewing.value ||
+      revisingSeq.value !== null ||
+      generatingOutline.value
+    );
+  });
+
   const state: ProjectStoreState = {
     currentStep,
     projects,
@@ -121,6 +131,7 @@ export const useProjectStore = defineStore("project", () => {
     updatingGeneric,
     error,
     isWritingAnyChapter,
+    isBusy,
   };
 
   const materialsSlice = createMaterialsSlice(state);
@@ -129,6 +140,8 @@ export const useProjectStore = defineStore("project", () => {
   const reviewSlice = createReviewSlice(state, writingSlice.saveChapter);
 
   let hydrateSeq = 0;
+  let activeLoadProjectsPromise: Promise<void> | null = null;
+  let activeLoadProjectsUrl = "";
 
   function resetActiveProjectData() {
     materials.value = [];
@@ -163,6 +176,12 @@ export const useProjectStore = defineStore("project", () => {
       if (isWritingAnyChapter.value && step !== 3) {
         return;
       }
+      if ((reviewingSeq.value !== null || batchReviewing.value || revisingSeq.value !== null) && step !== 4) {
+        return;
+      }
+      if (generatingOutline.value && step !== 2) {
+        return;
+      }
       currentStep.value = step;
       setStoredStep(step);
     }
@@ -170,30 +189,45 @@ export const useProjectStore = defineStore("project", () => {
 
   async function loadProjects(baseUrl: string) {
     if (!baseUrl) return;
-    lastBaseUrl.value = baseUrl;
-    loadingProjects.value = true;
-    error.value = null;
-    try {
-      const list = await engineApi.listProjects(baseUrl);
-      projects.value = list;
-
-      const targetName = currentProject.value?.name || getStoredProjectName();
-      const targetProj =
-        (targetName ? list.find((p) => p.name === targetName) : undefined) || list[0];
-
-      if (targetProj) {
-        await hydrateActiveProject(baseUrl, targetProj);
-      } else {
-        currentProject.value = null;
-        setStoredProjectName(null);
-        resetActiveProjectData();
-      }
-    } catch (e) {
-      error.value = (e as Error).message;
-      throw e;
-    } finally {
-      loadingProjects.value = false;
+    if (activeLoadProjectsPromise && activeLoadProjectsUrl === baseUrl) {
+      return activeLoadProjectsPromise;
     }
+    lastBaseUrl.value = baseUrl;
+    activeLoadProjectsUrl = baseUrl;
+
+    let run: Promise<void> | null = null;
+    run = (async () => {
+      loadingProjects.value = true;
+      error.value = null;
+      try {
+        const list = await engineApi.listProjects(baseUrl);
+        projects.value = list;
+
+        const targetName = currentProject.value?.name || getStoredProjectName();
+        const targetProj =
+          (targetName ? list.find((p) => p.name === targetName) : undefined) || list[0];
+
+        if (targetProj) {
+          await hydrateActiveProject(baseUrl, targetProj);
+        } else {
+          currentProject.value = null;
+          setStoredProjectName(null);
+          resetActiveProjectData();
+        }
+      } catch (e) {
+        error.value = (e as Error).message;
+        throw e;
+      } finally {
+        loadingProjects.value = false;
+        if (activeLoadProjectsPromise === run) {
+          activeLoadProjectsPromise = null;
+          activeLoadProjectsUrl = "";
+        }
+      }
+    })();
+
+    activeLoadProjectsPromise = run;
+    return run;
   }
 
   async function selectProject(baseUrl: string, projectName: string) {

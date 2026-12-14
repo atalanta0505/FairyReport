@@ -395,10 +395,10 @@ def retrieve_report_evidence(
     chapter_title: str = "",
     report_type: str = "可行性研究报告",
     include_generic: bool = True,
-    include_web: bool = True,
+    include_web: bool = False,
     n_results: int = 5,
 ) -> dict[str, Any]:
-    """执行三源深度 RAG 检索（1. 项目底稿向量库【源:文件名】 + 2. 行业标准规程库【标:标准名称】 + 3. 百度免 Key 权威联网检索【网:标题】）。
+    """执行三源深度 RAG 检索（1. 项目底稿向量库【源:文件名】 + 2. 行业标准规程库【标:标准名称】 + 3. 可选权威联网检索【网:标题】）。
 
     宿主大模型在撰写报告章节时，必须仅使用本工具返回的【源:...】、【标:...】、【网:...】标签作为行内引用，严禁虚构出处。
 
@@ -408,7 +408,7 @@ def retrieve_report_evidence(
         chapter_title: 当前撰写的章节标题（可选，透传回显用于调用方上下文追踪）。
         report_type: 报告类型（默认 "可行性研究报告"）。
         include_generic: 是否检索内置行业规程与通用标准库（默认 True）。
-        include_web: 是否执行免 Key 权威联网检索（默认 True；离线环境或纯底稿测试可设为 False）。
+        include_web: 是否执行外部权威联网检索（默认 False，严格保护涉密/未公开项目隐私；需联网补充政策/行业数据时显式传 True）。
         n_results: 每个来源返回的最大片段数（1~15，默认 5）。
     """
     proj_name = _normalize_project_name(project) if project and project.strip() else ""
@@ -591,12 +591,12 @@ def draft_chapter_with_engine(
     project: str = "",
     predecessor_chapters: dict[str, str] | None = None,
     writing_hint: str = "",
-    include_web: bool = True,
+    include_web: bool = False,
 ) -> dict[str, Any]:
-    """（可选自带 Key 工具）使用本地引擎配置的 OpenAI 兼容大模型（如环境变量 DEEPSEEK_API_KEY）直接自动检索并撰写指定章节。
+    """（可选自带 Key 工具）使用本地引擎配置的 OpenAI 兼容或 Anthropic 大模型（支持环境变量或 .env 中的 LLM_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY）直接自动检索并撰写指定章节。
 
-    适用场景：当宿主 Agent 希望将超长单章（如 5000~8000 字工程技术章节）卸载给后台高性价比模型（如 DeepSeek）生成时调用。
-    若未配置 DEEPSEEK_API_KEY / OPENAI_API_KEY，请优先使用 retrieve_report_evidence + 宿主自身大模型直接撰写。
+    适用场景：当宿主 Agent 希望将超长单章（如 5000~8000 字工程技术章节）卸载给后台高性价比模型生成时调用。
+    若未配置密钥，请优先使用 retrieve_report_evidence + 宿主自身大模型直接撰写。
     """
     api_key = (
         os.environ.get("LLM_API_KEY")
@@ -628,7 +628,7 @@ def draft_chapter_with_engine(
         return {
             "status": "no_engine_api_key",
             "message": (
-                "本地引擎未配置 DEEPSEEK_API_KEY 或 OPENAI_API_KEY。"
+                "本地引擎未在环境变量或 .env 中配置 LLM_API_KEY（或 DEEPSEEK_API_KEY / OPENAI_API_KEY）。"
                 "无需配置额外 Key，请直接调用 get_report_blueprint 与 retrieve_report_evidence 工具，"
                 "由当前宿主 Agent 自身大模型完成章节撰写，随后调用 verify_report_consistency 与 export_consulting_docx 即可。"
             ),

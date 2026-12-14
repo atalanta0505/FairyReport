@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useEngineStore } from "../stores/engine";
 import { useProjectStore } from "../stores/project";
 import Settings from "./Settings.vue";
@@ -31,27 +31,14 @@ function scrollToTop() {
   });
 }
 
-import { invoke } from "@tauri-apps/api/core";
-
 onMounted(async () => {
   try {
-    await invoke("log_from_js", { msg: "Home.vue onMounted start" });
-  } catch {}
-  try {
     await engine.start();
-    try {
-      await invoke("log_from_js", { msg: `Home.vue engine.start ok: baseUrl=${engine.baseUrl}` });
-    } catch {}
-    if (engine.baseUrl) {
+    if (engine.status === "healthy" && engine.baseUrl) {
       await projectStore.loadProjects(engine.baseUrl);
-      try {
-        await invoke("log_from_js", { msg: "Home.vue projects loaded" });
-      } catch {}
     }
-  } catch (err: any) {
-    try {
-      await invoke("log_from_js", { msg: `Home.vue engine.start failed: ${err?.message || err}` });
-    } catch {}
+  } catch {
+    /* engine store records status & error */
   }
 });
 
@@ -59,7 +46,7 @@ watch(
   () => engine.status,
   async (newStatus) => {
     if (newStatus === "healthy" && engine.baseUrl) {
-      await projectStore.loadProjects(engine.baseUrl);
+      await projectStore.loadProjects(engine.baseUrl).catch(() => {});
     }
   },
 );
@@ -79,14 +66,38 @@ watch(
 );
 
 const stepAlertMessage = ref<string | null>(null);
+let stepAlertTimer: ReturnType<typeof setTimeout> | null = null;
 
 function showStepAlert(msg: string) {
   stepAlertMessage.value = msg;
-  setTimeout(() => {
+  if (stepAlertTimer) clearTimeout(stepAlertTimer);
+  stepAlertTimer = setTimeout(() => {
     if (stepAlertMessage.value === msg) {
       stepAlertMessage.value = null;
     }
+    stepAlertTimer = null;
   }, 4000);
+}
+
+onUnmounted(() => {
+  if (stepAlertTimer) {
+    clearTimeout(stepAlertTimer);
+    stepAlertTimer = null;
+  }
+});
+
+function isStepLocked(stepNum: number): boolean {
+  if (projectStore.isWritingAnyChapter && stepNum !== 3) return true;
+  if (
+    (projectStore.reviewingSeq !== null ||
+      projectStore.batchReviewing ||
+      projectStore.revisingSeq !== null) &&
+    stepNum !== 4
+  ) {
+    return true;
+  }
+  if (projectStore.generatingOutline && stepNum !== 2) return true;
+  return false;
 }
 
 function goToStep(stepNum: number) {
@@ -95,6 +106,19 @@ function goToStep(stepNum: number) {
   }
   if (projectStore.isWritingAnyChapter && stepNum !== 3) {
     showStepAlert("当前章节正在流式撰写中，请等待撰写完成或点击「停止写作」后再切换步骤。");
+    return;
+  }
+  if (
+    (projectStore.reviewingSeq !== null ||
+      projectStore.batchReviewing ||
+      projectStore.revisingSeq !== null) &&
+    stepNum !== 4
+  ) {
+    showStepAlert("当前正在执行专家审阅或 AI 修订，请等待完成或停止后再切换步骤。");
+    return;
+  }
+  if (projectStore.generatingOutline && stepNum !== 2) {
+    showStepAlert("正在智能生成大纲，请等待完成后再切换步骤。");
     return;
   }
   if (view.value === "settings") {
@@ -111,7 +135,7 @@ function goToStep(stepNum: number) {
     <header class="topbar">
       <div class="brand-area">
         <span class="brand-logo">🏗️</span>
-        <span class="brand-title">建设工程前期咨询智能分析与报告编制系统 V1.0</span>
+        <span class="brand-title">建设工程前期咨询智能分析与报告编制系统</span>
       </div>
 
       <!-- 5 步向导步骤条 -->
@@ -123,9 +147,9 @@ function goToStep(stepNum: number) {
           :class="{
             active: projectStore.currentStep === s.num,
             completed: projectStore.currentStep > s.num,
-            disabled: (!projectStore.currentProject && s.num > 1) || (projectStore.isWritingAnyChapter && s.num !== 3),
+            disabled: (!projectStore.currentProject && s.num > 1) || isStepLocked(s.num),
           }"
-          :title="projectStore.isWritingAnyChapter && s.num !== 3 ? '正在生成中，请等待生成完成或点击「停止写作」' : ''"
+          :title="isStepLocked(s.num) ? '当前有 AI 任务正在执行，请等待完成或停止后再切换步骤' : ''"
           @click="goToStep(s.num)"
         >
           <span class="step-num">{{ s.num }}</span>
@@ -188,7 +212,7 @@ function goToStep(stepNum: number) {
         </div>
       </transition>
 
-      <div v-if="view === 'wizard'" class="wizard-content">
+      <div v-show="view === 'wizard'" class="wizard-content">
         <!-- 步骤 1：项目与资料管理 -->
         <Step1Project v-show="projectStore.currentStep === 1" />
 
@@ -206,7 +230,7 @@ function goToStep(stepNum: number) {
       </div>
 
       <!-- 设置视图 -->
-      <Settings v-else />
+      <Settings v-if="view === 'settings'" />
     </main>
   </div>
 </template>

@@ -95,6 +95,8 @@ export function createReviewSlice(
 
   let reviewProgressTimer: ReturnType<typeof setInterval> | null = null;
   let revisionProgressTimer: ReturnType<typeof setInterval> | null = null;
+  let activeReviewController: AbortController | null = null;
+  let activeRevisionController: AbortController | null = null;
 
   function clearReviewTimer() {
     if (reviewProgressTimer) {
@@ -248,6 +250,12 @@ export function createReviewSlice(
       }
     }, 1000);
 
+    if (activeReviewController) {
+      activeReviewController.abort();
+    }
+    const controller = new AbortController();
+    activeReviewController = controller;
+
     try {
       const res = await engineApi.streamChapterReview(
         baseUrl,
@@ -263,6 +271,7 @@ export function createReviewSlice(
             reviewProgress.value.thoughtText += progress.chunk;
           }
         },
+        controller.signal,
       );
 
       const issues = res.review?.issues ? [...res.review.issues] : [];
@@ -286,6 +295,9 @@ export function createReviewSlice(
       error.value = (e as Error).message;
       throw e;
     } finally {
+      if (activeReviewController === controller) {
+        activeReviewController = null;
+      }
       clearReviewTimer();
       reviewingSeq.value = null;
       reviewProgress.value = null;
@@ -316,6 +328,12 @@ export function createReviewSlice(
     const targetParagraph = locateTargetParagraph(originalText, issue);
     const instruction = `针对问题「${issue.description || issue.message}」，执行修改建议：${issue.suggestion || "完善论述与参数依据"}`;
 
+    if (activeRevisionController) {
+      activeRevisionController.abort();
+    }
+    const revController = new AbortController();
+    activeRevisionController = revController;
+
     try {
       let newChapterText = originalText;
       if (targetParagraph) {
@@ -338,6 +356,7 @@ export function createReviewSlice(
                 revisionProgress.value.thoughtText += event.thought || event.chunk || "";
               }
             },
+            revController.signal,
           );
         } catch (streamErr) {
           // 鉴权/计费/限流/主动取消错误直接透传，避免盲目二次调用导致双重计费
@@ -390,6 +409,9 @@ export function createReviewSlice(
       error.value = (e as Error).message;
       throw e;
     } finally {
+      if (activeRevisionController === revController) {
+        activeRevisionController = null;
+      }
       revisingSeq.value = null;
       revisingIssueId.value = null;
     }
@@ -464,6 +486,12 @@ export function createReviewSlice(
       }
     }, 1000);
 
+    if (activeRevisionController) {
+      activeRevisionController.abort();
+    }
+    const chapterRevController = new AbortController();
+    activeRevisionController = chapterRevController;
+
     try {
       const res = await engineApi.reviseChapterStream(
         targetUrl,
@@ -484,6 +512,7 @@ export function createReviewSlice(
             onThoughtChunk?.(progress.thought);
           }
         },
+        chapterRevController.signal,
       );
 
       const revised = (res?.revised_text || "").trim();
@@ -498,6 +527,9 @@ export function createReviewSlice(
       error.value = (e as Error).message;
       throw e;
     } finally {
+      if (activeRevisionController === chapterRevController) {
+        activeRevisionController = null;
+      }
       clearRevisionTimer();
       revisingSeq.value = null;
       revisionProgress.value = null;
@@ -506,8 +538,21 @@ export function createReviewSlice(
 
   function stopBatchReview(): void {
     batchReviewing.value = false;
+    if (activeReviewController) {
+      activeReviewController.abort();
+      activeReviewController = null;
+    }
+    if (activeRevisionController) {
+      activeRevisionController.abort();
+      activeRevisionController = null;
+    }
     clearReviewTimer();
+    clearRevisionTimer();
+    reviewingSeq.value = null;
+    revisingSeq.value = null;
+    revisingIssueId.value = null;
     reviewProgress.value = null;
+    revisionProgress.value = null;
   }
 
   async function loadFullBookReview(
@@ -648,6 +693,8 @@ export function createReviewSlice(
         }
 
         if (forceAll || !chapterReviews.value[ch.seq]) {
+          const itemController = new AbortController();
+          activeReviewController = itemController;
           try {
             reviewingSeq.value = ch.seq;
             const res = await engineApi.streamChapterReview(
@@ -664,6 +711,7 @@ export function createReviewSlice(
                   reviewProgress.value.thoughtText += ev.chunk;
                 }
               },
+              itemController.signal,
             );
 
             const issues = res.review?.issues ? [...res.review.issues] : [];
@@ -687,6 +735,9 @@ export function createReviewSlice(
           } catch {
             /* 章节审阅异常不中断 */
           } finally {
+            if (activeReviewController === itemController) {
+              activeReviewController = null;
+            }
             reviewingSeq.value = null;
           }
         }

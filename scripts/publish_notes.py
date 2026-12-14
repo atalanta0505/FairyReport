@@ -123,6 +123,7 @@ def main() -> int:
             update_github(tag, notes_file, checksum_file, zip_path, args.upload_zip)
         except Exception as exc:  # noqa: BLE001
             print(f"  GitHub：更新失败（{exc}）")
+            return 1
 
     print("完成。")
     return 0

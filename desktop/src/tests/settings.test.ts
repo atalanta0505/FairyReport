@@ -32,13 +32,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Settings Store - DeepSeek API 配置与动态拉取", () => {
-  it("初始化默认值严格对齐官方规范", () => {
+describe("Settings Store - 通用 BYOK 多供应商配置与动态拉取", () => {
+  it("初始化默认值对齐 DeepSeek 官方标准模型且默认关闭联网检索", () => {
     const store = useSettingsStore();
+    expect(store.llmProviderId).toBe("deepseek");
     expect(store.llmBaseUrl).toBe("https://api.deepseek.com");
-    expect(store.llmModel).toBe("deepseek-flash");
-    expect(store.availableModels).toContain("deepseek-flash");
-    expect(store.availableModels).toContain("deepseek-v4-pro");
+    expect(store.llmModel).toBe("deepseek-chat");
+    expect(store.availableModels).toContain("deepseek-chat");
+    expect(store.availableModels).toContain("deepseek-reasoner");
+    expect(store.includeWebSearch).toBe(false);
   });
 
   it("已下线的旧模型名被剔除，且拉取成功时以官方清单为唯一真源", async () => {
@@ -46,7 +48,7 @@ describe("Settings Store - DeepSeek API 配置与动态拉取", () => {
       jsonResponse({
         object: "list",
         data: [
-          { id: "deepseek-flash", object: "model" },
+          { id: "deepseek-chat", object: "model" },
           { id: "deepseek-v4-flash", object: "model" },
         ],
       })
@@ -56,10 +58,10 @@ describe("Settings Store - DeepSeek API 配置与动态拉取", () => {
     store.llmKey = "sk-test-mock-key";
 
     const models = await store.fetchRemoteModels();
-    expect(models).toEqual(["deepseek-flash"]);
+    expect(models).toEqual(["deepseek-chat"]);
     expect(store.availableModels).not.toContain("deepseek-v4-flash");
     // 不再把硬编码兜底清单并回来
-    expect(store.availableModels).toEqual(["deepseek-flash"]);
+    expect(store.availableModels).toEqual(["deepseek-chat"]);
   });
 
   it("fetchRemoteModels 在未提供 API Key 时给出友好拦截", async () => {
@@ -128,7 +130,7 @@ describe("Settings Store - DeepSeek API 配置与动态拉取", () => {
     mockFetch.mockResolvedValue(
       jsonResponse({
         ok: true,
-        model: "deepseek-flash",
+        model: "deepseek-chat",
         provider: "openai",
         latency_ms: 128,
         reply_preview: "就绪",
@@ -138,10 +140,10 @@ describe("Settings Store - DeepSeek API 配置与动态拉取", () => {
     const store = useSettingsStore();
     store.llmKey = "sk-test-valid-key";
     store.llmBaseUrl = "https://api.deepseek.com";
-    store.llmModel = "deepseek-flash";
+    store.llmModel = "deepseek-chat";
 
     const res = await store.testLlmConnection("http://127.0.0.1:8001");
-    expect(res).toEqual({ model: "deepseek-flash", latencyMs: 128 });
+    expect(res).toEqual({ model: "deepseek-chat", latencyMs: 128 });
     expect(mockFetch.mock.calls[0][0]).toBe("http://127.0.0.1:8001/writing/test-llm");
   });
 

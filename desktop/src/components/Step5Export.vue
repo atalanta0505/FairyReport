@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { openExternalWebUrl } from "../lib/uiHelpers";
 import {
   assignGlobalRefNumbers,
@@ -124,6 +124,19 @@ function buildFullReportNumberedMarkdown(): string {
   return sections.join("\n\n---\n\n");
 }
 
+function resetExportAndVerifyState() {
+  verificationResult.value = null;
+  verificationError.value = "";
+  verificationFilter.value = "all";
+  exportDocxResultPath.value = "";
+  exportDocxResultSize.value = 0;
+  exportMdResultPath.value = "";
+  exportMdResultSize.value = 0;
+  exportError.value = "";
+  showConflictModal.value = false;
+  pendingExportType.value = null;
+}
+
 // ── 过滤核验项目 ──
 const filteredVerificationItems = computed(() => {
   if (!verificationResult.value) return [];
@@ -138,6 +151,22 @@ const filteredVerificationItems = computed(() => {
   }
   return verificationResult.value.items;
 });
+
+const firstConflictChapter = computed<number | null>(() => {
+  const item = verificationResult.value?.items.find((i) => i.status === "conflict");
+  const seq = item?.affected_chapters?.[0];
+  return typeof seq === "number" ? seq : null;
+});
+
+const chaptersFingerprint = computed(() => {
+  return orderedSeqs.value
+    .map((seq) => {
+      const t = projectStore.chapters[seq] || "";
+      return `${seq}:${t.length}:${t.slice(0, 24)}:${t.slice(-24)}`;
+    })
+    .join("|");
+});
+let lastVerifiedFingerprint = "";
 
 // ── 触发自洽性核验 ──
 async function runContextVerification(manual = false) {
@@ -156,17 +185,26 @@ async function runContextVerification(manual = false) {
 
   verifyingContext.value = true;
   verificationError.value = "";
+  const reqProject = projectStore.currentProject.name;
+  const reqFingerprint = chaptersFingerprint.value;
   try {
     const res = await engineApi.verifyContext(engine.baseUrl, {
-      project: projectStore.currentProject.name,
+      project: reqProject,
       report_type: projectStore.reportType || "",
       chapters: projectStore.chapters,
     });
+    if (projectStore.currentProject?.name !== reqProject) {
+      return;
+    }
     verificationResult.value = res;
+    lastVerifiedFingerprint = reqFingerprint;
     if (manual) {
       showMsg("✅ 自洽性核验完成！", "success");
     }
   } catch (err: any) {
+    if (projectStore.currentProject?.name !== reqProject) {
+      return;
+    }
     console.error("Context verification failed:", err);
     let msg = err.message || "";
     if (err.status === 404 || msg.includes("404")) {
@@ -187,11 +225,46 @@ onMounted(() => {
   }
 });
 
-// 监听引擎就绪或章节数据载入，全自动静默执行核验，无需用户手动点按
+onUnmounted(() => {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+});
+
+// 切换项目时彻底重置核验与导出状态，避免跨项目残留旧报告状态
 watch(
-  [() => engine.baseUrl, () => projectStore.currentProject?.name, writtenChaptersCount],
-  ([url, proj, count]) => {
-    if (url && proj && count > 0 && !verificationResult.value && !verifyingContext.value) {
+  () => projectStore.currentProject?.name,
+  () => {
+    resetExportAndVerifyState();
+    lastVerifiedFingerprint = "";
+  },
+);
+
+// 章节内容发生变化时标记旧核验结果失效
+watch(chaptersFingerprint, (fp) => {
+  if (lastVerifiedFingerprint && fp !== lastVerifiedFingerprint) {
+    verificationResult.value = null;
+  }
+});
+
+// 监听进入步骤 5 / 引擎就绪 / 章节数据载入，自动执行最新核验
+watch(
+  [
+    () => projectStore.currentStep,
+    () => engine.baseUrl,
+    () => projectStore.currentProject?.name,
+    writtenChaptersCount,
+  ],
+  ([step, url, proj, count]) => {
+    if (
+      step === 5 &&
+      url &&
+      proj &&
+      count > 0 &&
+      (!verificationResult.value || lastVerifiedFingerprint !== chaptersFingerprint.value) &&
+      !verifyingContext.value
+    ) {
       runContextVerification(false);
     }
   },
@@ -251,6 +324,10 @@ async function executeExportDocx() {
 
 // ── 一键导出 Word (.docx)（含自洽性门禁拦截） ──
 function handleExportDocx() {
+  if (verifyingContext.value) {
+    showMsg("正在进行导出前自洽性核验，请稍候完成后再导出", "info");
+    return;
+  }
   if (verificationResult.value && verificationResult.value.conflicts_count > 0) {
     pendingExportType.value = "docx";
     showConflictModal.value = true;
@@ -299,6 +376,10 @@ async function executeExportMd() {
 
 // ── 一键导出 Markdown (.md)（含自洽性门禁拦截） ──
 function handleExportMd() {
+  if (verifyingContext.value) {
+    showMsg("正在进行导出前自洽性核验，请稍候完成后再导出", "info");
+    return;
+  }
   if (verificationResult.value && verificationResult.value.conflicts_count > 0) {
     pendingExportType.value = "md";
     showConflictModal.value = true;
@@ -627,7 +708,7 @@ async function handleDownloadExport(filePath?: string) {
           <div class="action-buttons-row">
             <button
               class="btn btn-primary btn-lg"
-              :disabled="exportingDocx || writtenChaptersCount === 0"
+              :disabled="exportingDocx || verifyingContext || writtenChaptersCount === 0"
               @click="handleExportDocx"
             >
               <span v-if="exportingDocx" class="spinner-inline"></span>
@@ -683,7 +764,7 @@ async function handleDownloadExport(filePath?: string) {
           <div class="action-buttons-row">
             <button
               class="btn btn-secondary btn-lg"
-              :disabled="exportingMd || writtenChaptersCount === 0"
+              :disabled="exportingMd || verifyingContext || writtenChaptersCount === 0"
               @click="handleExportMd"
             >
               <span v-if="exportingMd" class="spinner-inline"></span>
@@ -806,11 +887,11 @@ async function handleDownloadExport(filePath?: string) {
             取消并检查
           </button>
           <button
-            v-if="verificationResult?.items.find(i => i.status === 'conflict')?.affected_chapters[0]"
+            v-if="firstConflictChapter !== null"
             class="btn btn-primary"
-            @click="jumpToChapter(verificationResult!.items.find(i => i.status === 'conflict')!.affected_chapters[0]); showConflictModal = false;"
+            @click="jumpToChapter(firstConflictChapter!); showConflictModal = false;"
           >
-            📍 定位到第 {{ verificationResult!.items.find(i => i.status === 'conflict')!.affected_chapters[0] }} 章修改
+            📍 定位到第 {{ firstConflictChapter }} 章修改
           </button>
           <button class="btn btn-outline-danger" @click="confirmForceExport">
             仍要强制导出

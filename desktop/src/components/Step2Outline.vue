@@ -100,10 +100,17 @@ async function handleGenerateOutline() {
     showMsg("本地引擎未就绪，请等待引擎启动", "error");
     return;
   }
+  if (
+    projectStore.outlineMd &&
+    projectStore.outlineMd.trim().length > 0 &&
+    !confirm("重新生成大纲将覆盖当前已编辑的大纲内容，是否继续？")
+  ) {
+    return;
+  }
   try {
     const llmConfig = buildLlmConfigFromSettings(
       settings,
-      "请先在右上角「设置」中配置 LLM API Key（如 DeepSeek Key）",
+      "请先在右上角「设置」中配置大模型供应商与 API Key（本地 Ollama/LM Studio 无需 Key）",
     );
     await projectStore.generateOutline(engine.baseUrl, llmConfig);
     showMsg("大纲智能生成成功！您可以在下方进行自由编辑与调整。");
@@ -115,11 +122,14 @@ async function handleGenerateOutline() {
 import { parseChaptersFromOutline } from "../stores/project";
 
 const displayedChapters = computed(() => {
+  if (projectStore.outlineMd && projectStore.outlineMd.trim()) {
+    const parsed = parseChaptersFromOutline(projectStore.outlineMd);
+    if (parsed.length > 0) {
+      return parsed;
+    }
+  }
   if (projectStore.outlineChapters && projectStore.outlineChapters.length > 0) {
     return projectStore.outlineChapters;
-  }
-  if (projectStore.outlineMd && projectStore.outlineMd.trim()) {
-    return parseChaptersFromOutline(projectStore.outlineMd);
   }
   return [];
 });
@@ -127,7 +137,7 @@ const displayedChapters = computed(() => {
 watch(
   () => projectStore.outlineMd,
   (md) => {
-    if (md && (!projectStore.outlineChapters || projectStore.outlineChapters.length === 0)) {
+    if (md && md.trim()) {
       const parsed = parseChaptersFromOutline(md);
       if (parsed.length > 0) {
         projectStore.outlineChapters = parsed;

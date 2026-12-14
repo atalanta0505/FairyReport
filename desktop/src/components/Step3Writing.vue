@@ -37,6 +37,8 @@ const collapsedChapters = ref<Record<number, boolean>>({});
 const editorCanvasRef = ref<HTMLDivElement | null>(null);
 
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let streamRenderRaf: number | null = null;
+let pendingStreamHtmlVal: string | null = null;
 
 const outlineHeadings = computed(() => extractOutlineHeadings(projectStore.outlineMd));
 
@@ -292,23 +294,49 @@ watch(
   },
 );
 
-// 自动平滑滚动与流式排版更新
+function flushStreamRender() {
+  streamRenderRaf = null;
+  if (pendingStreamHtmlVal === null || !editorCanvasRef.value) return;
+  const val = pendingStreamHtmlVal;
+  pendingStreamHtmlVal = null;
+  editorCanvasRef.value.innerHTML = markdownToHtml(
+    val,
+    currentChapter.value?.seq,
+    outlineHeadings.value,
+  );
+  editorCanvasRef.value.scrollTop = editorCanvasRef.value.scrollHeight;
+}
+
+// 自动平滑滚动与流式排版更新（rAF 节流，避免高频 token 重绘阻塞主线程）
 watch(
   () => currentChapterText.value,
   (newVal) => {
     if (isCurrentChapterWriting.value) {
-      if (editorCanvasRef.value) {
-        editorCanvasRef.value.innerHTML = markdownToHtml(
-          newVal,
-          currentChapter.value?.seq,
-          outlineHeadings.value,
-        );
-        nextTick(() => {
-          if (editorCanvasRef.value) {
-            editorCanvasRef.value.scrollTop = editorCanvasRef.value.scrollHeight;
-          }
-        });
+      pendingStreamHtmlVal = newVal;
+      if (streamRenderRaf === null) {
+        if (typeof requestAnimationFrame === "function") {
+          streamRenderRaf = requestAnimationFrame(flushStreamRender);
+        } else {
+          flushStreamRender();
+        }
       }
+    }
+  },
+);
+
+// 写作状态结束时取消残留 rAF 并立即同步最终标准化正文
+watch(
+  () => isCurrentChapterWriting.value,
+  (writing, wasWriting) => {
+    if (wasWriting && !writing) {
+      if (streamRenderRaf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(streamRenderRaf);
+        streamRenderRaf = null;
+      }
+      pendingStreamHtmlVal = null;
+      nextTick(() => {
+        syncEditorContent();
+      });
     }
   },
 );
@@ -357,6 +385,10 @@ onUnmounted(() => {
   if (saveDebounceTimer) {
     clearTimeout(saveDebounceTimer);
     saveDebounceTimer = null;
+  }
+  if (streamRenderRaf !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(streamRenderRaf);
+    streamRenderRaf = null;
   }
 });
 
@@ -573,7 +605,7 @@ function nextStep() {
           <button
             v-else
             class="btn btn-primary btn-block"
-            :disabled="totalChapters === 0 || isCurrentChapterWriting"
+            :disabled="totalChapters === 0 || isCurrentChapterWriting || projectStore.isBusy"
             @click="handleWriteAllChapters"
           >
             🚀 一键开始全书写作
@@ -751,7 +783,7 @@ function nextStep() {
             <button
               v-else
               class="btn btn-primary"
-              :disabled="!currentChapter || projectStore.batchWriting"
+              :disabled="!currentChapter || projectStore.batchWriting || projectStore.isBusy"
               @click="handleWriteSingleChapter()"
             >
               {{ currentChapterWords > 0 ? "🔄 重新生成本章" : "✍️ 单章流式写作" }}

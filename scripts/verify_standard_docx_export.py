@@ -5,8 +5,10 @@
 功能：使用报告全要素样本数据，调用 engine/app/export/docx_builder.py 生成 standard_export_demo.docx，
       并严密检验封面排版、自动目录域（TOC）、正文独立分节、页眉横线、页脚重置、三线表及参考文献附链。
 """
+import argparse
 import os
 import sys
+import tempfile
 from docx import Document
 from docx.shared import Pt
 
@@ -95,9 +97,28 @@ graph TD
 
 
 def main():
-    output_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    output_path = os.path.join(output_dir, "standard_export_demo.docx")
+    parser = argparse.ArgumentParser(description="验证标准工程报告 Word (.docx) 导出格式")
+    parser.add_argument(
+        "--output",
+        default="",
+        help="可选导出路径；默认写入临时目录并在校验后自动清理，避免污染仓库根目录",
+    )
+    args = parser.parse_args()
 
+    tmp_ctx = tempfile.TemporaryDirectory() if not args.output else None
+    try:
+        output_path = (
+            os.path.abspath(args.output)
+            if args.output
+            else os.path.join(tmp_ctx.name, "standard_export_demo.docx")
+        )
+        _run_verification(output_path)
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+
+
+def _run_verification(output_path: str):
     print("=" * 70)
     print("[*] 开始执行 Word 导出标准初稿排版验证...")
     print(f"[*] 目标产物路径: {output_path}")

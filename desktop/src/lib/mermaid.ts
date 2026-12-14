@@ -729,15 +729,22 @@ export function layoutMermaidDiagram(diagram: ParsedMermaidDiagram): {
   return { viewWidth: Math.max(totalWidth, 240), viewHeight: Math.max(totalHeight, 120) };
 }
 
+let _mermaidSvgSeq = 0;
+
 /**
  * 绘制单个节点形状 SVG
  */
-function renderNodeShapeSvg(node: MermaidNode, classDefs: Map<string, Record<string, string>>): string {
+function renderNodeShapeSvg(
+  node: MermaidNode,
+  classDefs: Map<string, Record<string, string>>,
+  uid: string,
+): string {
   const { shape, x, y, width: w, height: h, label, className, style } = node;
   const halfW = w / 2;
   const halfH = h / 2;
 
-  let fill = "url(#mermaid-grad-blue)";
+  const defaultBlueFill = `url(#mermaid-grad-blue-${uid})`;
+  let fill = defaultBlueFill;
   let stroke = "#0284c7";
   let strokeWidth = "1.5";
   let textColor = "#0f172a";
@@ -770,21 +777,21 @@ function renderNodeShapeSvg(node: MermaidNode, classDefs: Map<string, Record<str
   strokeWidth = escapeSvgText(strokeWidth);
   textColor = escapeSvgText(textColor);
 
-  if (fill === "url(#mermaid-grad-blue)") {
+  if (fill === defaultBlueFill) {
     if (shape === "diamond") {
-      fill = "url(#mermaid-grad-amber)";
+      fill = `url(#mermaid-grad-amber-${uid})`;
       stroke = "#d97706";
     } else if (shape === "capsule" || shape === "round") {
-      fill = "url(#mermaid-grad-teal)";
+      fill = `url(#mermaid-grad-teal-${uid})`;
       stroke = "#0d9488";
     } else if (shape === "cylinder") {
-      fill = "url(#mermaid-grad-indigo)";
+      fill = `url(#mermaid-grad-indigo-${uid})`;
       stroke = "#4f46e5";
     }
   }
 
   let shapeSvg = "";
-  const filterAttr = ' filter="url(#mermaid-drop-shadow)"';
+  const filterAttr = ` filter="url(#mermaid-drop-shadow-${uid})"`;
 
   switch (shape) {
     case "rect":
@@ -851,7 +858,7 @@ function renderNodeShapeSvg(node: MermaidNode, classDefs: Map<string, Record<str
   }
   textSvg += `</g>`;
 
-  return `<g class="mermaid-node" id="node-${escapeSvgText(node.id)}">${shapeSvg}${textSvg}</g>`;
+  return `<g class="mermaid-node" id="node-${uid}-${escapeSvgText(node.id)}">${shapeSvg}${textSvg}</g>`;
 }
 
 /**
@@ -861,7 +868,8 @@ function renderEdgeSvg(
   edge: MermaidEdge,
   fromNode: MermaidNode,
   toNode: MermaidNode,
-  direction: DiagramDirection
+  direction: DiagramDirection,
+  uid: string,
 ): string {
   const isVertical = direction === "TD" || direction === "TB" || direction === "BT";
   let x1 = fromNode.x;
@@ -906,16 +914,16 @@ function renderEdgeSvg(
   let stroke = "#0284c7";
   let strokeWidth = "1.75";
   let strokeDash = "";
-  let markerEnd = ' marker-end="url(#mermaid-arrow-solid)"';
+  let markerEnd = ` marker-end="url(#mermaid-arrow-solid-${uid})"`;
 
   if (edge.type === "dashed") {
     stroke = "#0d9488";
     strokeDash = ' stroke-dasharray="5,4"';
-    markerEnd = ' marker-end="url(#mermaid-arrow-dashed)"';
+    markerEnd = ` marker-end="url(#mermaid-arrow-dashed-${uid})"`;
   } else if (edge.type === "thick") {
     stroke = "#0369a1";
     strokeWidth = "3.2";
-    markerEnd = ' marker-end="url(#mermaid-arrow-thick)"';
+    markerEnd = ` marker-end="url(#mermaid-arrow-thick-${uid})"`;
   } else if (edge.type === "solid_no_arrow") {
     markerEnd = "";
   } else if (edge.type === "dashed_no_arrow") {
@@ -934,7 +942,7 @@ function renderEdgeSvg(
     const labelH = 20;
     edgeLabelSvg = `
       <g class="mermaid-edge-label" transform="translate(${midX}, ${midY})">
-        <rect x="${-labelW / 2}" y="${-labelH / 2}" width="${labelW}" height="${labelH}" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#mermaid-label-shadow)"/>
+        <rect x="${-labelW / 2}" y="${-labelH / 2}" width="${labelW}" height="${labelH}" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" filter="url(#mermaid-label-shadow-${uid})"/>
         <text x="0" y="0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="500" fill="#334155" text-anchor="middle" dominant-baseline="central">${escapeSvgText(edge.label)}</text>
       </g>`;
   }
@@ -951,6 +959,7 @@ function renderEdgeSvg(
  */
 export function renderMermaidSvg(diagram: ParsedMermaidDiagram): string {
   const { viewWidth, viewHeight } = layoutMermaidDiagram(diagram);
+  const uid = `m${++_mermaidSvgSeq}`;
 
   let subgraphsSvg = "";
   for (const sub of diagram.subgraphs) {
@@ -958,7 +967,7 @@ export function renderMermaidSvg(diagram: ParsedMermaidDiagram): string {
       const titleW = estimateTextWidth(sub.title, 11) + 18;
       subgraphsSvg += `
         <g class="mermaid-subgraph">
-          <rect x="${sub.x}" y="${sub.y}" width="${sub.width}" height="${sub.height}" rx="10" fill="url(#mermaid-subgraph-grad)" stroke="#94a3b8" stroke-dasharray="6,4" stroke-width="1.5"/>
+          <rect x="${sub.x}" y="${sub.y}" width="${sub.width}" height="${sub.height}" rx="10" fill="url(#mermaid-subgraph-grad-${uid})" stroke="#94a3b8" stroke-dasharray="6,4" stroke-width="1.5"/>
           <rect x="${sub.x + 12}" y="${sub.y - 10}" width="${titleW}" height="20" rx="4" fill="#0f766e"/>
           <text x="${sub.x + 12 + titleW / 2}" y="${sub.y}" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="11" font-weight="600" fill="#ffffff" text-anchor="middle" dominant-baseline="central">${escapeSvgText(sub.title)}</text>
         </g>`;
@@ -970,54 +979,54 @@ export function renderMermaidSvg(diagram: ParsedMermaidDiagram): string {
     const fromNode = diagram.nodes.get(edge.from);
     const toNode = diagram.nodes.get(edge.to);
     if (fromNode && toNode) {
-      edgesSvg += renderEdgeSvg(edge, fromNode, toNode, diagram.direction);
+      edgesSvg += renderEdgeSvg(edge, fromNode, toNode, diagram.direction, uid);
     }
   }
 
   let nodesSvg = "";
   for (const node of diagram.nodes.values()) {
-    nodesSvg += renderNodeShapeSvg(node, diagram.classDefs);
+    nodesSvg += renderNodeShapeSvg(node, diagram.classDefs, uid);
   }
 
   return `
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewWidth} ${viewHeight}" width="100%" height="100%" style="max-width: ${Math.max(viewWidth, 400)}px; margin: 0 auto; display: block;">
   <defs>
     <!-- 箭头 Markers -->
-    <marker id="mermaid-arrow-solid" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="mermaid-arrow-solid-${uid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#0284c7" />
     </marker>
-    <marker id="mermaid-arrow-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <marker id="mermaid-arrow-dashed-${uid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#0d9488" />
     </marker>
-    <marker id="mermaid-arrow-thick" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="mermaid-arrow-thick-${uid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#0369a1" />
     </marker>
     <!-- 渐变主题 -->
-    <linearGradient id="mermaid-grad-blue" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="mermaid-grad-blue-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f0f9ff" />
       <stop offset="100%" stop-color="#e0f2fe" />
     </linearGradient>
-    <linearGradient id="mermaid-grad-teal" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="mermaid-grad-teal-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f0fdf4" />
       <stop offset="100%" stop-color="#ccfbf1" />
     </linearGradient>
-    <linearGradient id="mermaid-grad-amber" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="mermaid-grad-amber-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#fffbeb" />
       <stop offset="100%" stop-color="#fef3c7" />
     </linearGradient>
-    <linearGradient id="mermaid-grad-indigo" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="mermaid-grad-indigo-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#eef2ff" />
       <stop offset="100%" stop-color="#e0e7ff" />
     </linearGradient>
-    <linearGradient id="mermaid-subgraph-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="mermaid-subgraph-grad-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f8fafc" />
       <stop offset="100%" stop-color="#f1f5f9" />
     </linearGradient>
     <!-- 阴影滤镜 -->
-    <filter id="mermaid-drop-shadow" x="-10%" y="-10%" width="125%" height="125%">
+    <filter id="mermaid-drop-shadow-${uid}" x="-10%" y="-10%" width="125%" height="125%">
       <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.07" />
     </filter>
-    <filter id="mermaid-label-shadow" x="-15%" y="-15%" width="130%" height="130%">
+    <filter id="mermaid-label-shadow-${uid}" x="-15%" y="-15%" width="130%" height="130%">
       <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#0f172a" flood-opacity="0.05" />
     </filter>
   </defs>

@@ -253,15 +253,30 @@ describe("Mermaid 矢量渲染引擎与双向联动 (mermaid.ts)", () => {
       expect(svg).toContain("<svg");
       expect(svg).toContain("viewBox=");
       expect(svg).toContain("<defs>");
-      expect(svg).toContain('id="mermaid-arrow-solid"');
-      expect(svg).toContain('id="mermaid-grad-blue"');
-      expect(svg).toContain('id="mermaid-grad-teal"');
-      expect(svg).toContain('id="mermaid-grad-amber"');
+      expect(svg).toMatch(/id="mermaid-arrow-solid-m\d+"/);
+      expect(svg).toMatch(/id="mermaid-grad-blue-m\d+"/);
+      expect(svg).toMatch(/id="mermaid-grad-teal-m\d+"/);
+      expect(svg).toMatch(/id="mermaid-grad-amber-m\d+"/);
       expect(svg).toContain("原水流入");
       expect(svg).toContain("水质合格?");
       expect(svg).toContain("储水罐");
       expect(svg).toContain("排污沉淀");
       expect(svg).toContain("class=\"mermaid-edge\"");
+    });
+
+    it("同页渲染多张流程图时生成互不冲突的 SVG <defs> ID", () => {
+      const d1 = parseMermaid("graph TD\n  A[环节1] --> B[环节2]");
+      const d2 = parseMermaid("graph TD\n  A[环节1] --> B[环节2]");
+      const svg1 = renderMermaidSvg(d1);
+      const svg2 = renderMermaidSvg(d2);
+
+      const m1 = svg1.match(/id="mermaid-arrow-solid-(m\d+)"/);
+      const m2 = svg2.match(/id="mermaid-arrow-solid-(m\d+)"/);
+      expect(m1?.[1]).toBeTruthy();
+      expect(m2?.[1]).toBeTruthy();
+      expect(m1?.[1]).not.toBe(m2?.[1]);
+      expect(svg1).toContain(`url(#mermaid-arrow-solid-${m1![1]})`);
+      expect(svg2).toContain(`url(#mermaid-arrow-solid-${m2![1]})`);
     });
   });
 

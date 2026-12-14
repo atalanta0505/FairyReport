@@ -1,15 +1,27 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { testLlmConnection as apiTestLlmConnection } from "../lib/engineApi";
-import { isTauri, readState, writeState } from "../lib/state";
+import {
+  DEFAULT_PROVIDER_ID,
+  LLM_PROVIDERS,
+  detectProviderIdFromUrl,
+  getProviderById,
+  isLocalNoKeyBaseUrl,
+  normalizeProviderEndpoint,
+} from "../lib/llmProviders";
+import { getLastSecretDecryptError, isTauri, readState, writeState } from "../lib/state";
 
 export const DEFAULT_ENGINE_URL = "";
 export const DEFAULT_LLM_BASE_URL = "https://api.deepseek.com";
-export const DEFAULT_LLM_MODEL = "deepseek-flash";
-/** 官方已下线的旧模型名：虽仍可调用，但会被新模型顶替，不应再出现在清单或默认值里。 */
+export const DEFAULT_LLM_MODEL = "deepseek-chat";
+/** 官方已下线的旧模型名：不应再出现在默认或动态清单里。 */
 export const DEPRECATED_MODELS = ["deepseek-v4-flash"];
-/** 仅当拉取官方 /models 失败时使用的兜底清单；成功时一律以官方返回为准。 */
-export const BUILTIN_MODELS = ["deepseek-flash", "deepseek-v4-pro"];
+/** 默认厂商兜底模型清单；切换厂商或拉取官方 /models 时动态更新。 */
+export const BUILTIN_MODELS = [
+  ...(getProviderById(DEFAULT_PROVIDER_ID)?.models ?? ["deepseek-chat", "deepseek-reasoner"]),
+];
+
+export { LLM_PROVIDERS };
 
 const SECRET_TOKEN_RE = /\b(?:sk-[A-Za-z0-9_-]{6,}|AIza[A-Za-z0-9_-]{8,})\b/g;
 
@@ -36,7 +48,7 @@ function sanitizeUpstreamMessage(rawMsg?: string, apiKey?: string): string {
   return cleaned;
 }
 
-/** 将上游大模型 HTTP 错误状态码与详情转译为直观中文排障提示（严格脱敏密钥）。 */
+/** 将上游大模型 HTTP 错误状态码与详情转译为厂商中立的中文排障提示（严格脱敏密钥）。 */
 export function formatLlmHttpError(
   status: number,
   rawDetail?: string,
@@ -64,7 +76,7 @@ export function formatLlmHttpError(
     ].some((k) => hay.includes(k));
 
   if (isQuotaExhausted) {
-    return `大模型账户余额不足（上游返回 ${status}）：当前 API Key 所属平台账户可用余额为 0、未充值或已达消费限额。请登录对应大模型开放平台（如 DeepSeek 平台 https://platform.deepseek.com）查看余额并充值后重试${suffix}`;
+    return `大模型账户余额不足（上游返回 ${status}）：当前 API Key 所属平台账户可用余额为 0、未充值或已达消费限额。请登录所配置大模型服务商的开放平台控制台查看账户余额/配额并充值后重试${suffix}`;
   }
   if (status === 401) {
     return `API Key 无效或已失效（上游返回 401）：请核对 API Key 是否完整复制（无多余空格），并确认 Base URL 与密钥所属平台一致${suffix}`;
@@ -82,48 +94,6 @@ export function formatLlmHttpError(
     return `大模型厂商服务端繁忙或临时故障（上游返回 ${status}）：请稍后重试${suffix}`;
   }
   return msg || `请求失败 (上游返回 ${status})`;
-}
-
-function normalizeProviderEndpoint(rawBaseUrl: string): {
-  base: string;
-  isAnthropic: boolean;
-  host: string;
-} {
-  let base = (rawBaseUrl || DEFAULT_LLM_BASE_URL).trim().replace(/\/+$/, "");
-  let isAnthropic = false;
-  let host = "";
-  try {
-    const u = new URL(base);
-    host = u.hostname.toLowerCase();
-    const path = u.pathname.replace(/\/+$/, "");
-    if (host === "api.anthropic.com") {
-      isAnthropic = true;
-      if (!path) base = `${base}/v1`;
-    } else if (host === "generativelanguage.googleapis.com") {
-      if (!path) base = `${base}/v1beta/openai`;
-      else if (path === "/v1beta") base = `${base}/openai`;
-    } else if (host === "openrouter.ai") {
-      if (!path) base = `${base}/api/v1`;
-      else if (path === "/api") base = `${base}/v1`;
-    } else if (host === "dashscope.aliyuncs.com" && !path) {
-      base = `${base}/compatible-mode/v1`;
-    } else if (
-      [
-        "api.openai.com",
-        "api.siliconflow.cn",
-        "api.siliconflow.com",
-        "api.moonshot.cn",
-        "api.moonshot.ai",
-        "api.x.ai",
-      ].includes(host) &&
-      !path
-    ) {
-      base = `${base}/v1`;
-    }
-  } catch {
-    /* 非标准 URL 保持原样 */
-  }
-  return { base, isAnthropic, host };
 }
 
 /** 去空、去重，并剔除官方已下线的旧模型名。 */
@@ -144,39 +114,72 @@ async function getHttpFetch() {
     if (
       http &&
       typeof http.fetch === "function" &&
-      (isTauri() ||
-        typeof (http.fetch as any).mock !== "undefined")
+      (isTauri() || typeof (http.fetch as any).mock !== "undefined")
     ) {
       return http.fetch;
     }
   } catch {
-    // 回退到全局 fetch（如测试环境或纯 Web 调试）
+    // 回退到全局 fetch（测试环境或纯 Web 调试）
   }
   return globalThis.fetch.bind(globalThis);
 }
 
 export const useSettingsStore = defineStore("settings", () => {
   const engineUrl = ref<string>(DEFAULT_ENGINE_URL);
+  const llmProviderId = ref<string>(DEFAULT_PROVIDER_ID);
   const llmKey = ref<string>("");
   const llmBaseUrl = ref<string>(DEFAULT_LLM_BASE_URL);
   const llmModel = ref<string>(DEFAULT_LLM_MODEL);
   const availableModels = ref<string[]>([...BUILTIN_MODELS]);
+  const includeWebSearch = ref<boolean>(false);
+  const secretDecryptWarning = ref<string>("");
+
+  function selectProvider(providerId: string) {
+    llmProviderId.value = providerId;
+    const preset = getProviderById(providerId);
+    if (!preset) return;
+    if (preset.baseUrl) {
+      llmBaseUrl.value = preset.baseUrl;
+    }
+    if (preset.models.length > 0) {
+      availableModels.value = [...preset.models];
+      if (!preset.models.includes(llmModel.value)) {
+        llmModel.value = preset.defaultModel || preset.models[0];
+      }
+    } else {
+      availableModels.value = llmModel.value ? [llmModel.value] : [];
+    }
+  }
 
   async function load() {
     try {
       const s = await readState();
+      secretDecryptWarning.value = getLastSecretDecryptError();
       engineUrl.value = s.engineUrl !== undefined ? s.engineUrl : DEFAULT_ENGINE_URL;
       llmKey.value = s.llmKey || "";
-      // 兼容旧配置自动平滑迁移
+      includeWebSearch.value = Boolean(s.includeWebSearch);
+
+      // 兼容旧配置平滑迁移
       if (!s.llmBaseUrl || s.llmBaseUrl === "https://api.deepseek.com/v1") {
         llmBaseUrl.value = DEFAULT_LLM_BASE_URL;
       } else {
         llmBaseUrl.value = s.llmBaseUrl;
       }
+
+      const detectedProvider = s.llmProviderId || detectProviderIdFromUrl(llmBaseUrl.value);
+      llmProviderId.value = detectedProvider;
+      const preset = getProviderById(detectedProvider);
+      if (preset && preset.models.length > 0) {
+        availableModels.value = [...preset.models];
+      }
+
       if (!s.llmModel || DEPRECATED_MODELS.includes(s.llmModel)) {
-        llmModel.value = DEFAULT_LLM_MODEL;
+        llmModel.value = preset?.defaultModel || DEFAULT_LLM_MODEL;
       } else {
         llmModel.value = s.llmModel;
+        if (llmModel.value && !availableModels.value.includes(llmModel.value)) {
+          availableModels.value = sanitizeModels([...availableModels.value, llmModel.value]);
+        }
       }
     } catch {
       /* 保持默认 */
@@ -184,20 +187,27 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   async function save() {
+    if (llmKey.value.trim()) {
+      secretDecryptWarning.value = "";
+    }
     await writeState({
       engineUrl: engineUrl.value,
+      llmProviderId: llmProviderId.value,
       llmKey: llmKey.value,
       llmBaseUrl: llmBaseUrl.value,
       llmModel: llmModel.value,
+      includeWebSearch: includeWebSearch.value,
     });
   }
 
   async function fetchRemoteModels(): Promise<string[]> {
-    const key = llmKey.value.trim();
+    const rawBase = (llmBaseUrl.value || DEFAULT_LLM_BASE_URL).trim();
+    const localNoKey = isLocalNoKeyBaseUrl(rawBase);
+    const key = llmKey.value.trim() || (localNoKey ? "local-no-key" : "");
     if (!key) {
       throw new Error("请先输入 API Key，再拉取官方模型列表");
     }
-    const { base, isAnthropic } = normalizeProviderEndpoint(llmBaseUrl.value);
+    const { base, isAnthropic } = normalizeProviderEndpoint(rawBase);
     const url = `${base}/models`;
     const doFetch = await getHttpFetch();
 
@@ -231,17 +241,11 @@ export const useSettingsStore = defineStore("settings", () => {
     }
 
     const data = await resp.json();
-    if (data && Array.isArray(data.data)) {
-      // 官方为唯一真源：不再把硬编码兜底清单并回来，只剔除已下线的旧名
-      const official = sanitizeModels(data.data.map((m: any) => m?.id));
+    const rawList = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : null;
+    if (rawList) {
+      const official = sanitizeModels(rawList.map((m: any) => m?.id || m?.name));
       if (official.length > 0) {
-        // 保留用户手输的自定义 ID，避免拉取后从选择器里消失
-        const custom =
-          llmModel.value && !official.includes(llmModel.value) && !DEPRECATED_MODELS.includes(llmModel.value)
-            ? [llmModel.value]
-            : [];
-        availableModels.value = sanitizeModels([...official, ...custom]);
-        // 当前选中项已失效（下线或不在清单）时，回落到官方首选
+        availableModels.value = official;
         if (!availableModels.value.includes(llmModel.value)) {
           llmModel.value = official[0];
         }
@@ -252,13 +256,14 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   /**
-   * 发起极轻量级真实对话与可用额度连通探针（提前拦截 402 余额不足 / 401 密钥失效 / 404 模型不存在）。
-   * 若本地计算引擎已就绪则优先走引擎 `/writing/test-llm`（与正式写作链路 100% 同构），否则回退直连探测。
+   * 发起极轻量级真实对话与可用额度连通探针（优先走本地引擎 `/writing/test-llm`）。
    */
   async function testLlmConnection(
     activeEngineBaseUrl?: string,
   ): Promise<{ model: string; latencyMs: number }> {
-    const key = llmKey.value.trim();
+    const rawBase = (llmBaseUrl.value || DEFAULT_LLM_BASE_URL).trim();
+    const localNoKey = isLocalNoKeyBaseUrl(rawBase);
+    const key = llmKey.value.trim() || (localNoKey ? "local-no-key" : "");
     if (!key) {
       throw new Error("请先输入 API Key，再测试对话与额度");
     }
@@ -266,7 +271,6 @@ export const useSettingsStore = defineStore("settings", () => {
     if (!model) {
       throw new Error("请先选择或输入模型 ID");
     }
-    const rawBase = (llmBaseUrl.value || DEFAULT_LLM_BASE_URL).trim();
 
     if (activeEngineBaseUrl && activeEngineBaseUrl.trim()) {
       const res = await apiTestLlmConnection(activeEngineBaseUrl.trim(), {
@@ -277,13 +281,13 @@ export const useSettingsStore = defineStore("settings", () => {
       return { model: res.model, latencyMs: res.latency_ms };
     }
 
-    const { base, isAnthropic, host } = normalizeProviderEndpoint(rawBase);
+    const { base, isAnthropic } = normalizeProviderEndpoint(rawBase);
     const doFetch = await getHttpFetch();
     const t0 = Date.now();
     const shortModel = model.toLowerCase().split("/").pop() || "";
-    const isModernOpenAi =
-      host === "api.openai.com" ||
-      ["gpt-5", "gpt-6", "o1", "o3", "o4"].some((p) => shortModel.startsWith(p));
+    const isModernOpenAi = ["gpt-5", "gpt-6", "o1", "o3", "o4"].some((p) =>
+      shortModel.startsWith(p),
+    );
 
     const url = isAnthropic ? `${base}/messages` : `${base}/chat/completions`;
     const headers: Record<string, string> = isAnthropic
@@ -341,10 +345,14 @@ export const useSettingsStore = defineStore("settings", () => {
 
   return {
     engineUrl,
+    llmProviderId,
     llmKey,
     llmBaseUrl,
     llmModel,
     availableModels,
+    includeWebSearch,
+    secretDecryptWarning,
+    selectProvider,
     load,
     save,
     fetchRemoteModels,

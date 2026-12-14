@@ -5,8 +5,9 @@
  * - 顶部通知消息 toast 管理
  * - 引用抽屉卡片定位 & 画布内行内引用标签定位脉冲高亮
  */
-import { nextTick, ref } from "vue";
+import { getCurrentInstance, nextTick, onUnmounted, ref } from "vue";
 import * as engineApi from "./engineApi";
+import { isLocalNoKeyBaseUrl } from "./llmProviders";
 
 export type ActionMessageType = "success" | "error" | "info";
 
@@ -15,32 +16,45 @@ export interface ActionMessage {
   text: string;
 }
 
-/** 创建带自动消失定时器的通知消息状态 */
+/** 创建带自动消失定时器且在卸载时自动清理的通知消息状态 */
 export function useActionMessage(durationMs = 4000) {
   const actionMessage = ref<ActionMessage | null>(null);
+  let timer: ReturnType<typeof setTimeout> | null = null;
   function showMsg(text: string, type: ActionMessageType = "success") {
     actionMessage.value = { type, text };
-    setTimeout(() => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
       if (actionMessage.value?.text === text) {
         actionMessage.value = null;
       }
     }, durationMs);
   }
+  if (getCurrentInstance()) {
+    onUnmounted(() => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    });
+  }
   return { actionMessage, showMsg };
 }
 
-/** 从设置 store 构建标准 LLMConfig（缺 API Key 时抛出统一中文提示） */
+/** 从设置 store 构建标准 LLMConfig（本地 Ollama/LM Studio 允许留空 Key 自动填充占位符） */
 export function buildLlmConfigFromSettings(
   settings: { llmKey: string; llmBaseUrl?: string; llmModel?: string },
   missingKeyMsg = "请先在右上角「设置」中配置 LLM API Key",
 ): engineApi.LLMConfig {
-  if (!settings.llmKey) {
+  const baseUrl = (settings.llmBaseUrl || "https://api.deepseek.com").trim();
+  const key = (settings.llmKey || "").trim() || (isLocalNoKeyBaseUrl(baseUrl) ? "local-no-key" : "");
+  if (!key) {
     throw new Error(missingKeyMsg);
   }
   return {
-    api_key: settings.llmKey,
-    base_url: settings.llmBaseUrl || "https://api.deepseek.com",
-    model: settings.llmModel || "deepseek-flash",
+    api_key: key,
+    base_url: baseUrl,
+    model: (settings.llmModel || "deepseek-chat").trim(),
   };
 }
 
