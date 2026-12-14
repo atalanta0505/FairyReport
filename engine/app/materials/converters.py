@@ -8,9 +8,35 @@ import csv
 import io
 import logging
 import os
+import shutil
 import subprocess
+from pathlib import Path
 
 _logger = logging.getLogger(__name__)
+_MAX_TEXT_READ_BYTES = 20 * 1024 * 1024
+_MAX_XLSX_ROWS = 5000
+_MAX_XLSX_COLS = 100
+_MAX_PDF_PAGES = 500
+_MAX_PDF_CHARS = 2_000_000
+
+
+def _find_safe_pandoc() -> str | None:
+    """解析系统 PATH 中的 pandoc 绝对路径，排除当前工作目录以防 Windows CWD 劫持。"""
+    cwd = Path.cwd().resolve()
+    raw_path = os.environ.get("PATH", "")
+    safe_dirs = []
+    for entry in raw_path.split(os.pathsep):
+        if not entry or entry.strip() == ".":
+            continue
+        try:
+            if Path(entry).resolve() == cwd:
+                continue
+        except OSError:
+            continue
+        safe_dirs.append(entry)
+    if not safe_dirs:
+        return None
+    return shutil.which("pandoc", path=os.pathsep.join(safe_dirs))
 
 
 def to_markdown(file_path: str) -> str | None:
@@ -34,11 +60,11 @@ def to_markdown(file_path: str) -> str | None:
 
 
 def _read_text(file_path: str) -> str:
-    """多编码直读（strict 探测，末尾 utf-8 replace 兜底）。"""
+    """多编码直读（strict 探测，末尾 utf-8 replace 兜底，限制最大读取体积）。"""
     for encoding in ("utf-8-sig", "utf-8", "gbk", "gb2312"):
         try:
             with open(file_path, "r", encoding=encoding, errors="strict") as f:
-                return f.read()
+                return f.read(_MAX_TEXT_READ_BYTES)
         except (UnicodeDecodeError, UnicodeError):
             continue
         except Exception as e:
@@ -46,7 +72,7 @@ def _read_text(file_path: str) -> str:
             continue
     try:
         with open(file_path, "rb") as f:
-            raw = f.read()
+            raw = f.read(_MAX_TEXT_READ_BYTES)
         return raw.decode("utf-8", errors="replace")
     except Exception as e:
         _logger.warning("Failed to read %s: %s", file_path, e)
@@ -55,20 +81,22 @@ def _read_text(file_path: str) -> str:
 
 # ── docx ──
 def _convert_docx(file_path: str) -> str | None:
-    """docx -> Markdown：优先 pandoc，回退 python-docx。"""
-    try:
-        result = subprocess.run(
-            ["pandoc", "-f", "docx", "-t", "markdown", "--wrap=none", file_path],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    except (FileNotFoundError, subprocess.TimeoutExpired, Exception):
-        pass  # pandoc 不可用，回退
+    """docx -> Markdown：优先安全路径 pandoc，回退 python-docx。"""
+    pandoc_exe = _find_safe_pandoc()
+    if pandoc_exe:
+        try:
+            result = subprocess.run(
+                [pandoc_exe, "-f", "docx", "-t", "markdown", "--wrap=none", "--", os.path.abspath(file_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                return result.stdout.strip()[:_MAX_PDF_CHARS]
+        except (FileNotFoundError, subprocess.TimeoutExpired, Exception):
+            pass  # pandoc 不可用，回退
 
     return _convert_docx_with_python_docx(file_path)
 
@@ -88,8 +116,9 @@ def _convert_docx_with_python_docx(file_path: str) -> str | None:
         style_obj = para.style
         style = (style_obj.name if style_obj and style_obj.name else "").lower()
         if style.startswith("heading"):
-            level = style.replace("heading ", "")
-            prefix = "#" * int(level) if level.isdigit() else "##"
+            level_str = style.replace("heading ", "").strip()
+            lvl = max(1, min(6, int(level_str))) if level_str.isdigit() else 2
+            prefix = "#" * lvl
             parts.append(f"{prefix} {text}")
             continue
 
@@ -156,31 +185,33 @@ def _convert_xlsx(file_path: str) -> str | None:
 
     wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
     parts: list[str] = [f"# {os.path.basename(file_path)}\n"]
+    try:
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            rows_data: list[list] = []
+            for row in ws.iter_rows(values_only=True, max_row=_MAX_XLSX_ROWS, max_col=_MAX_XLSX_COLS):
+                if any(c is not None for c in row):
+                    rows_data.append(list(row))
 
-    for sheet_name in wb.sheetnames:
-        ws = wb[sheet_name]
-        rows_data = list(ws.iter_rows(values_only=True))
-        rows_data = [r for r in rows_data if any(c is not None for c in r)]
-
-        if not rows_data:
-            parts.append(f"## Worksheet: {sheet_name}")
-            parts.append("（空工作表）\n")
-            continue
-
-        parts.append(f"## Worksheet: {sheet_name}\n")
-        max_cols = max(len(r) for r in rows_data)
-        rows_data = [list(r) + [None] * (max_cols - len(r)) for r in rows_data]
-        header = [str(c) if c is not None else "" for c in rows_data[0]]
-        parts.append("| " + " | ".join(_esc_md_table(c) for c in header) + " |")
-        parts.append("| " + " | ".join(["---"] * max_cols) + " |")
-        for row in rows_data[1:]:
-            cells = [str(c) if c is not None else "" for c in row]
-            if not any(cells):
+            if not rows_data:
+                parts.append(f"## Worksheet: {sheet_name}")
+                parts.append("（空工作表）\n")
                 continue
-            parts.append("| " + " | ".join(_esc_md_table(c) for c in cells) + " |")
-        parts.append("")
 
-    wb.close()
+            parts.append(f"## Worksheet: {sheet_name}\n")
+            max_cols = min(_MAX_XLSX_COLS, max(len(r) for r in rows_data))
+            norm_rows = [r[:max_cols] + [None] * max(0, max_cols - len(r)) for r in rows_data]
+            header = [str(c) if c is not None else "" for c in norm_rows[0]]
+            parts.append("| " + " | ".join(_esc_md_table(c) for c in header) + " |")
+            parts.append("| " + " | ".join(["---"] * max_cols) + " |")
+            for row in norm_rows[1:]:
+                cells = [str(c) if c is not None else "" for c in row]
+                if not any(cells):
+                    continue
+                parts.append("| " + " | ".join(_esc_md_table(c) for c in cells) + " |")
+            parts.append("")
+    finally:
+        wb.close()
     md = "\n".join(parts)
     return md if md.strip() else None
 
@@ -193,16 +224,16 @@ def _esc_md_table(text: str) -> str:
 def _convert_csv(file_path: str) -> str | None:
     file_name = os.path.basename(file_path)
     content = None
-    for enc in ("utf-8", "utf-8-sig", "gbk", "gb2312", "latin-1"):
+    for enc in ("utf-8-sig", "utf-8", "gbk", "gb2312"):
         try:
-            with open(file_path, "r", encoding=enc) as f:
-                content = f.read()
+            with open(file_path, "r", encoding=enc, errors="strict") as f:
+                content = f.read(_MAX_TEXT_READ_BYTES)
             break
         except (UnicodeDecodeError, UnicodeError):
             continue
     if content is None:
         with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            content = f.read()
+            content = f.read(_MAX_TEXT_READ_BYTES)
     if not content.strip():
         return None
 
@@ -240,20 +271,28 @@ def _convert_csv(file_path: str) -> str | None:
 
 # ── pdf ──
 def _convert_pdf(file_path: str) -> str | None:
-    """PDF -> Markdown：按页提取纯文本，保留分页标记。"""
+    """PDF -> Markdown：按页提取纯文本，保留分页标记（限页数与总字符上限防内存耗尽）。"""
     try:
         from pypdf import PdfReader
         reader = PdfReader(file_path)
         parts: list[str] = []
+        total_chars = 0
         fname = os.path.basename(file_path)
-        for i, page in enumerate(reader.pages):
+        for i, page in enumerate(reader.pages[:_MAX_PDF_PAGES]):
             try:
                 page_text = page.extract_text()
             except Exception as pe:
                 _logger.debug("Extracting page %d of %s failed: %s", i + 1, file_path, pe)
                 continue
             if page_text and page_text.strip():
-                parts.append(f"<!-- Page {i + 1} -->\n{page_text.strip()}")
+                piece = page_text.strip()
+                if total_chars + len(piece) > _MAX_PDF_CHARS:
+                    piece = piece[: max(0, _MAX_PDF_CHARS - total_chars)]
+                if piece:
+                    parts.append(f"<!-- Page {i + 1} -->\n{piece}")
+                    total_chars += len(piece)
+                if total_chars >= _MAX_PDF_CHARS:
+                    break
 
         if not parts:
             _logger.warning("PDF 未能提取出有效文本（可能为纯图片扫描件）: %s", file_path)

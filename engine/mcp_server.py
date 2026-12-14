@@ -28,6 +28,7 @@ import os
 import re
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 # 严格将日志输出指向 stderr，防止污染 MCP stdio JSON-RPC 通信流
@@ -46,7 +47,7 @@ from sqlalchemy import select
 
 from .app import db as db_module
 from .app import models
-from .app.config import settings
+from .app.config import reject_unc_or_device_path, settings, validate_project_name
 from .app.embedding import get_embedder
 from .app.export.docx_builder import build_merged_md, md_to_docx
 from .app.materials.chunking import ALLOWED_EXTS
@@ -84,28 +85,48 @@ mcp = MCPServer(
 
 
 def _normalize_project_name(project: str) -> str:
-    """规范化项目名，确保文件系统安全。"""
+    """规范化并严格校验项目名，确保 Windows/POSIX 文件系统安全。"""
     cleaned = (project or "default_project").strip()
-    cleaned = re.sub(r"[/\\:*?\"<>|\s]+", "_", cleaned).strip("._")
-    return cleaned or "default_project"
+    cleaned = re.sub(r"[/\\:*?\"<>|\x00-\x1f\s]+", "_", cleaned).strip("._")
+    cleaned = (cleaned or "default_project")[:120]
+    try:
+        return validate_project_name(cleaned)
+    except ValueError:
+        return f"proj_{cleaned}"[:120]
 
 
 def _ensure_project_record(session, project_name: str) -> models.Project:
-    """确保项目在 SQLite 与本地目录中已创建。"""
+    """确保项目在 SQLite 与本地目录中已创建（大小写不敏感判重，并发安全）。"""
+    from sqlalchemy import func
+    from sqlalchemy.exc import IntegrityError
+
     proj = (
         session.execute(
-            select(models.Project).where(models.Project.name == project_name)
+            select(models.Project).where(func.lower(models.Project.name) == project_name.lower())
         )
         .scalars()
         .first()
     )
     if not proj:
+        settings.files_dir(project_name).mkdir(parents=True, exist_ok=True)
+        settings.vector_dir(project_name).mkdir(parents=True, exist_ok=True)
         proj = models.Project(name=project_name)
         session.add(proj)
-        session.commit()
-        session.refresh(proj)
-    settings.files_dir(project_name).mkdir(parents=True, exist_ok=True)
-    settings.vector_dir(project_name).mkdir(parents=True, exist_ok=True)
+        try:
+            session.commit()
+            session.refresh(proj)
+        except IntegrityError:
+            session.rollback()
+            proj = (
+                session.execute(
+                    select(models.Project).where(func.lower(models.Project.name) == project_name.lower())
+                )
+                .scalars()
+                .first()
+            )
+    else:
+        settings.files_dir(proj.name).mkdir(parents=True, exist_ok=True)
+        settings.vector_dir(proj.name).mkdir(parents=True, exist_ok=True)
     return proj
 
 
@@ -179,25 +200,52 @@ def get_report_blueprint(report_type: str = "可行性研究报告") -> dict[str
 _SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules", "$RECYCLE.BIN"}
 
 
+_MCP_MAX_INGEST_FILES = 200
+_MCP_MAX_WALK_DEPTH = 6
+_MCP_MAX_TOTAL_BYTES = 200 * 1024 * 1024
+_MCP_MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024
+
+
 def _expand_input_paths(
     raw_paths: list[str] | str,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """将输入的文件或文件夹路径列表展开为去重后的合法文档绝对路径列表。"""
+    """将输入的文件或文件夹路径列表展开为去重后的合法文档绝对路径列表（拒绝 UNC/符号链接并限深度与体积）。"""
     items = [raw_paths] if isinstance(raw_paths, str) else list(raw_paths or [])
     expanded: list[str] = []
     errors: list[dict[str, Any]] = []
     seen: set[str] = set()
+    total_bytes = 0
 
     for raw in items:
         if not raw or not str(raw).strip():
             continue
-        abspath = os.path.abspath(str(raw).strip())
+        raw_str = str(raw).strip()
+        try:
+            reject_unc_or_device_path(raw_str)
+        except ValueError as e:
+            errors.append({"file_path": raw_str, "status": "error", "error": str(e)})
+            continue
+
+        abspath = os.path.abspath(raw_str)
+        if os.path.islink(abspath):
+            errors.append({"file_path": raw_str, "status": "error", "error": "拒绝摄取符号链接路径"})
+            continue
+
         if os.path.isdir(abspath):
             found_in_dir = 0
-            for root, dirs, files in os.walk(abspath):
-                dirs[:] = sorted(
-                    d for d in dirs if not d.startswith(".") and d not in _SKIP_DIRS
-                )
+            base_depth = abspath.rstrip(os.sep).count(os.sep)
+            for root, dirs, files in os.walk(abspath, followlinks=False):
+                cur_depth = root.rstrip(os.sep).count(os.sep) - base_depth
+                if cur_depth >= _MCP_MAX_WALK_DEPTH:
+                    dirs[:] = []
+                else:
+                    dirs[:] = sorted(
+                        d
+                        for d in dirs
+                        if not d.startswith(".")
+                        and d not in _SKIP_DIRS
+                        and not os.path.islink(os.path.join(root, d))
+                    )
                 for fname in sorted(files):
                     if fname.startswith(".") or fname.startswith("~$"):
                         continue
@@ -205,17 +253,27 @@ def _expand_input_paths(
                     if ext not in ALLOWED_EXTS:
                         continue
                     full_file = os.path.abspath(os.path.join(root, fname))
+                    if os.path.islink(full_file):
+                        continue
+                    fsize = os.path.getsize(full_file)
+                    if fsize > _MCP_MAX_SINGLE_FILE_BYTES:
+                        errors.append({"file_path": fname, "status": "error", "error": "单文件超过 50 MB 上限"})
+                        continue
+                    if len(expanded) >= _MCP_MAX_INGEST_FILES or (total_bytes + fsize) > _MCP_MAX_TOTAL_BYTES:
+                        errors.append({"file_path": fname, "status": "error", "error": "达到单次摄取数量或 200 MB 总量上限"})
+                        break
                     norm_key = os.path.normcase(full_file)
                     if norm_key not in seen:
                         seen.add(norm_key)
                         expanded.append(full_file)
+                        total_bytes += fsize
                     found_in_dir += 1
             if found_in_dir == 0:
                 errors.append(
                     {
-                        "file_path": raw,
+                        "file_path": raw_str,
                         "status": "error",
-                        "error": f"文件夹内未找到支持的文档（仅支持 {sorted(ALLOWED_EXTS)}）: {abspath}",
+                        "error": f"文件夹内未找到支持的文档（仅支持 {sorted(ALLOWED_EXTS)}）",
                     }
                 )
         elif os.path.isfile(abspath):
@@ -223,22 +281,30 @@ def _expand_input_paths(
             if ext not in ALLOWED_EXTS:
                 errors.append(
                     {
-                        "file_path": raw,
+                        "file_path": os.path.basename(abspath),
                         "status": "error",
                         "error": f"不支持的文件格式 '{ext}'，仅支持: {sorted(ALLOWED_EXTS)}",
                     }
                 )
                 continue
+            fsize = os.path.getsize(abspath)
+            if fsize > _MCP_MAX_SINGLE_FILE_BYTES:
+                errors.append({"file_path": os.path.basename(abspath), "status": "error", "error": "单文件超过 50 MB 上限"})
+                continue
+            if len(expanded) >= _MCP_MAX_INGEST_FILES or (total_bytes + fsize) > _MCP_MAX_TOTAL_BYTES:
+                errors.append({"file_path": os.path.basename(abspath), "status": "error", "error": "达到单次摄取上限"})
+                continue
             norm_key = os.path.normcase(abspath)
             if norm_key not in seen:
                 seen.add(norm_key)
                 expanded.append(abspath)
+                total_bytes += fsize
         else:
             errors.append(
                 {
-                    "file_path": raw,
+                    "file_path": os.path.basename(abspath) or raw_str,
                     "status": "error",
-                    "error": f"文件或文件夹不存在: {abspath}",
+                    "error": "文件或文件夹不存在",
                 }
             )
     return expanded, errors
@@ -453,21 +519,50 @@ def export_consulting_docx(
     if not final_md.strip():
         return {"status": "error", "error": "合并后的章节内容为空"}
 
+    exports_root = Path(settings.engine_data_dir).resolve() / "exports"
+    exports_root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
     if output_path and output_path.strip():
-        out_file = os.path.abspath(output_path.strip())
-        os.makedirs(os.path.dirname(out_file), exist_ok=True)
+        raw_out = output_path.strip()
+        try:
+            reject_unc_or_device_path(raw_out)
+        except ValueError as e:
+            return {"status": "error", "error": str(e)}
+        # 严格限制仅输出至 ENGINE_DATA_DIR/exports/，拒绝任意目录覆写（防提示词注入越权写盘）
+        candidate = Path(raw_out)
+        if candidate.is_absolute():
+            resolved = candidate.resolve()
+            if not resolved.is_relative_to(exports_root) or resolved.parent != exports_root:
+                return {
+                    "status": "error",
+                    "error": "安全拒绝：MCP 导出仅允许写入 ENGINE_DATA_DIR/exports/ 目录，请传入纯文件名或留空由系统自动命名",
+                }
+            stem = re.sub(r"[^\w\-]", "_", resolved.stem).strip("_") or proj_name
+        else:
+            if "/" in raw_out or "\\" in raw_out or ".." in raw_out:
+                return {
+                    "status": "error",
+                    "error": "安全拒绝：output_path 不能包含路径分隔符或 '..'，请仅传入文件名",
+                }
+            stem = re.sub(r"[^\w\-]", "_", Path(raw_out).stem).strip("_") or proj_name
+        fname = f"{stem[:48]}.docx"
+        target_path = exports_root / fname
+        if target_path.exists():
+            import uuid as _uuid
+            fname = f"{stem[:40]}_{stamp}_{_uuid.uuid4().hex[:6]}.docx"
+            target_path = exports_root / fname
+        out_file = str(target_path)
     else:
-        exports_dir = os.path.join(settings.engine_data_dir, "exports")
-        os.makedirs(exports_dir, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        fname = f"{proj_name}_{stamp}.docx"
-        out_file = os.path.join(exports_dir, fname)
+        import uuid as _uuid
+        fname = f"{proj_name[:40]}_{stamp}_{_uuid.uuid4().hex[:6]}.docx"
+        out_file = str(exports_root / fname)
 
     md_to_docx(
         final_md,
         out_file,
         title=title,
-        subtitle=subtitle or "（ 初 稿 ）",
+        subtitle=subtitle,
         project=proj_name,
         report_type=report_type,
         author_org=author_org,
@@ -504,21 +599,28 @@ def draft_chapter_with_engine(
     若未配置 DEEPSEEK_API_KEY / OPENAI_API_KEY，请优先使用 retrieve_report_evidence + 宿主自身大模型直接撰写。
     """
     api_key = (
-        os.environ.get("DEEPSEEK_API_KEY")
+        os.environ.get("LLM_API_KEY")
+        or os.environ.get("DEEPSEEK_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
-        or getattr(settings, "llm_api_key", "")
+        or settings.llm_api_key
+        or settings.deepseek_api_key
+        or settings.openai_api_key
         or ""
     ).strip()
     base_url = (
-        os.environ.get("DEEPSEEK_BASE_URL")
+        os.environ.get("LLM_BASE_URL")
+        or os.environ.get("DEEPSEEK_BASE_URL")
         or os.environ.get("OPENAI_BASE_URL")
-        or getattr(settings, "llm_base_url", "")
+        or settings.llm_base_url
+        or settings.deepseek_base_url
         or "https://api.deepseek.com/v1"
     ).strip()
     model_name = (
-        os.environ.get("DEEPSEEK_MODEL")
+        os.environ.get("LLM_MODEL")
+        or os.environ.get("DEEPSEEK_MODEL")
         or os.environ.get("OPENAI_MODEL")
-        or getattr(settings, "llm_model", "")
+        or settings.llm_model
+        or settings.deepseek_model
         or "deepseek-chat"
     ).strip()
 
@@ -623,6 +725,8 @@ def main() -> None:
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            raise SystemExit("安全拒绝：MCP HTTP/SSE 模式仅允许绑定本机回环地址（127.0.0.1 / localhost）")
         mcp.run(transport=args.transport, host=args.host, port=args.port)
 
 

@@ -67,8 +67,8 @@ export function createMaterialsSlice(state: ProjectStoreState) {
 
         for (const fpath of filePaths) {
           const filename = fpath.replace(/^.*[\\\/]/, "");
-          const bytes = await invoke<number[] | Uint8Array>("read_file_binary", { path: fpath });
-          const u8 = new Uint8Array(bytes);
+          const bytes = await invoke<ArrayBuffer | Uint8Array | number[]>("read_file_binary", { path: fpath });
+          const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
           let binary = "";
           for (let i = 0; i < u8.length; i += chunkSize) {
             const sub = u8.subarray(i, i + chunkSize);

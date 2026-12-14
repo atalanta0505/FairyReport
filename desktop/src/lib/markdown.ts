@@ -1237,17 +1237,19 @@ export function highlightIssuesInHtml(
 ): string {
   if (!html || !issues || !issues.length) return html;
 
+  const SAFE_SEVERITIES = new Set(["error", "warning", "suggestion", "critical", "high", "medium", "low"]);
   let currentHtml = html;
 
   for (const issue of issues) {
     const candidates = extractIssueCandidateKeys(issue);
     if (!candidates.length) continue;
 
-    const severity = issue.severity || "warning";
+    const rawSev = String(issue.severity || "warning").toLowerCase().trim();
+    const severity = SAFE_SEVERITIES.has(rawSev) ? rawSev : "warning";
     const cat = escapeHtml(issue.category || "审查问题");
     const msg = escapeHtml(issue.message || "");
     const issueId = escapeHtml(issue.id || "");
-    const chapterSeq = issue.chapterSeq || seq || 1;
+    const chapterSeq = Math.max(1, Math.trunc(Number(issue.chapterSeq || seq || 1)) || 1);
 
     let matched = false;
 
@@ -1275,13 +1277,13 @@ export function highlightIssuesInHtml(
         const escapedCand = escapeHtml(cand);
         if (textChunk.includes(escapedCand)) {
           const markTag = `<mark class="review-issue-highlight severity-${severity}" data-issue-id="${issueId}" data-chapter-seq="${chapterSeq}" title="${cat}: ${msg}">${escapedCand}</mark>`;
-          parts[i] = textChunk.replace(escapedCand, markTag);
+          parts[i] = textChunk.replace(escapedCand, () => markTag);
           matched = true;
           break;
         }
         if (textChunk.includes(cand)) {
           const markTag = `<mark class="review-issue-highlight severity-${severity}" data-issue-id="${issueId}" data-chapter-seq="${chapterSeq}" title="${cat}: ${msg}">${escapeHtml(cand)}</mark>`;
-          parts[i] = textChunk.replace(cand, markTag);
+          parts[i] = textChunk.replace(cand, () => markTag);
           matched = true;
           break;
         }
@@ -1292,7 +1294,7 @@ export function highlightIssuesInHtml(
         if (match && match[0]) {
           const matchedText = match[0];
           const markTag = `<mark class="review-issue-highlight severity-${severity}" data-issue-id="${issueId}" data-chapter-seq="${chapterSeq}" title="${cat}: ${msg}">${matchedText}</mark>`;
-          parts[i] = textChunk.replace(genRegex, markTag);
+          parts[i] = textChunk.replace(genRegex, () => markTag);
           matched = true;
           break;
         }
@@ -1307,7 +1309,7 @@ export function highlightIssuesInHtml(
 
             if (textChunk.includes(prefixEscaped)) {
               const markTag = `<mark class="review-issue-highlight severity-${severity}" data-issue-id="${issueId}" data-chapter-seq="${chapterSeq}" title="${cat}: ${msg}">${prefixEscaped}</mark>`;
-              parts[i] = textChunk.replace(prefixEscaped, markTag);
+              parts[i] = textChunk.replace(prefixEscaped, () => markTag);
               matched = true;
               prefixMatched = true;
               break;
@@ -1318,7 +1320,7 @@ export function highlightIssuesInHtml(
             if (pMatch && pMatch[0]) {
               const matchedText = pMatch[0];
               const markTag = `<mark class="review-issue-highlight severity-${severity}" data-issue-id="${issueId}" data-chapter-seq="${chapterSeq}" title="${cat}: ${msg}">${matchedText}</mark>`;
-              parts[i] = textChunk.replace(prefixGenRegex, markTag);
+              parts[i] = textChunk.replace(prefixGenRegex, () => markTag);
               matched = true;
               prefixMatched = true;
               break;

@@ -8,6 +8,7 @@
  */
 
 import { fetch as pluginFetch } from "@tauri-apps/plugin-http";
+import { setEngineAuthToken } from "./engineApi";
 import { isTauri } from "./state";
 
 export interface EngineChild {
@@ -55,6 +56,12 @@ export async function defaultSpawn(args: string[], cwd: string): Promise<EngineC
   try {
     // 1. 优先调用 Rust 原生指令启动本地独立引擎（保留系统环境变量，Windows 下不弹黑框）
     await invoke<string>("start_local_engine", { port });
+    try {
+      const token = await invoke<string>("get_engine_auth_token");
+      if (token) setEngineAuthToken(token);
+    } catch {
+      /* 测试桩或旧版宿主未实现该命令时保持向后兼容 */
+    }
     return {
       kill: async () => {
         try {
@@ -65,16 +72,27 @@ export async function defaultSpawn(args: string[], cwd: string): Promise<EngineC
       },
     };
   } catch (nativeErr) {
-    console.warn("未能通过原生指令启动独立引擎，尝试回退到开发环境 python-uvicorn:", nativeErr);
-    // 2. 平滑回退到开发环境的 python-uvicorn
-    const { Command } = await import("@tauri-apps/plugin-shell");
-    const cmd = Command.create("python-uvicorn", args, { cwd });
-    const child = await cmd.spawn();
-    return {
-      kill: async () => {
-        await child.kill();
-      },
-    };
+    // 仅开发模式允许调用 Rust 封装的本地 Python 引擎回退，彻底杜绝 WebView 任意 python 参数执行
+    if (import.meta.env.DEV) {
+      console.warn("原生独立引擎不可用，开发模式尝试 Rust start_dev_python_engine:", nativeErr);
+      await invoke<string>("start_dev_python_engine", { port, cwd });
+      try {
+        const token = await invoke<string>("get_engine_auth_token");
+        if (token) setEngineAuthToken(token);
+      } catch {
+        /* ignore */
+      }
+      return {
+        kill: async () => {
+          try {
+            await invoke("stop_local_engine");
+          } catch {
+            /* ignore */
+          }
+        },
+      };
+    }
+    throw nativeErr;
   }
 }
 
@@ -148,7 +166,16 @@ export async function startEngine(deps?: Partial<EngineDeps>): Promise<EngineHan
   ];
   const child = await spawn(args, cwd);
   const baseUrl = `http://127.0.0.1:${port}`;
-  await pollHealth(baseUrl, deps);
+  try {
+    await pollHealth(baseUrl, deps);
+  } catch (err) {
+    try {
+      await child.kill();
+    } catch {
+      /* 清理失败不覆盖原始健康检查错误 */
+    }
+    throw err;
+  }
   return {
     port,
     baseUrl,

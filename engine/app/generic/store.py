@@ -10,16 +10,68 @@ import hashlib
 import io
 import json
 import os
+import re
+import tempfile
+import threading
 import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ..config import settings
+from ..config import reject_unc_or_device_path, settings
 from ..embedding import get_embedder
 from ..materials.vectorstore import safe_rmtree
 
 GENERIC_COLLECTION = "generic_kb"
+_SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_MAX_PACK_ZIP_BYTES = 500 * 1024 * 1024
+_MAX_PACK_UNCOMPRESSED_BYTES = 800 * 1024 * 1024
+_MAX_PACK_ENTRIES = 5000
+_MAX_COMPRESSION_RATIO = 60.0
+_STORE_LOCK = threading.RLock()
+
+
+def _validate_pack_version(version: str) -> str:
+    clean = (version or "").strip()
+    if (
+        not clean
+        or clean.endswith(".")
+        or ".." in clean
+        or not _SAFE_VERSION_RE.match(clean)
+    ):
+        raise GenericTamperError("知识包版本号格式非法")
+    return clean
+
+
+def _validate_zip_members(zf: zipfile.ZipFile, verified_sha256: bool) -> None:
+    infos = zf.infolist()
+    if not infos or len(infos) > _MAX_PACK_ENTRIES:
+        raise GenericTamperError("知识包条目数异常或为空")
+
+    total_uncompressed = 0
+    has_vector_db = False
+    for info in infos:
+        name = info.filename.replace("\\", "/")
+        if name.startswith("/") or ".." in Path(name).parts or ":" in name:
+            raise GenericTamperError(f"知识包含非法成员路径：{info.filename}")
+        if info.file_size < 0:
+            raise GenericTamperError("知识包含非法文件大小")
+        total_uncompressed += info.file_size
+        if total_uncompressed > _MAX_PACK_UNCOMPRESSED_BYTES:
+            raise GenericTamperError("知识包解压体积超出安全上限")
+        if (
+            info.file_size > 10 * 1024 * 1024
+            and info.compress_size > 0
+            and (info.file_size / info.compress_size) > _MAX_COMPRESSION_RATIO
+        ):
+            raise GenericTamperError("知识包压缩比异常（疑似压缩炸弹）")
+        if name.lower().endswith(".pickle") and not verified_sha256:
+            raise GenericTamperError("知识包含反序列化文件，必须提供并校验 expected_sha256")
+        if name == "vector_db" or name.startswith("vector_db/"):
+            has_vector_db = True
+
+    if not has_vector_db:
+        raise GenericTamperError("知识包缺少 vector_db/ 向量目录")
 
 
 class GenericError(Exception):
@@ -83,40 +135,55 @@ class GenericStore:
     def _write_state(state: dict) -> None:
         p = GenericStore._state_path()
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix=".state_", suffix=".tmp", dir=str(p.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(state, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_name, p)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     @classmethod
-    def _install_from_zip_bytes(cls, zip_bytes: bytes, version: str) -> dict:
-        """从本地 zip 字节流解压并原子安装行业标准知识包。"""
-        cls.close()
-        with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-            versions_dir = cls._versions_dir()
-            versions_dir.mkdir(parents=True, exist_ok=True)
-            final_dir = cls._version_dir(version)
-            tmp_dir = cls._versions_dir() / f"{version}.tmp"
-            safe_rmtree(tmp_dir, ignore_errors=True)
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                zf.extractall(tmp_dir)
-                if final_dir.exists():
-                    safe_rmtree(final_dir, ignore_errors=True)
-                for attempt in range(5):
-                    try:
-                        os.replace(tmp_dir, final_dir)
-                        break
-                    except PermissionError:
-                        if attempt == 4:
-                            raise
-                        gc.collect()
-                        time.sleep(0.1)
-                for child in versions_dir.iterdir():
-                    if child.is_dir() and child != final_dir and not child.name.endswith(".tmp"):
-                        safe_rmtree(child, ignore_errors=True)
-                cls._write_state({"version": version, "installed_at": _utcnow_iso()})
-            except Exception:
-                safe_rmtree(tmp_dir, ignore_errors=True)
-                raise
-        return {"status": "installed", "version": version}
+    def _install_from_zip_bytes(cls, zip_bytes: bytes, version: str, verified_sha256: bool = True) -> dict:
+        """从本地 zip 字节流校验、解压并原子安装行业标准知识包。"""
+        with _STORE_LOCK:
+            cls.close()
+            with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+                _validate_zip_members(zf, verified_sha256=verified_sha256)
+                versions_dir = cls._versions_dir()
+                versions_dir.mkdir(parents=True, exist_ok=True)
+                vroot = versions_dir.resolve()
+                final_dir = (vroot / version).resolve()
+                if final_dir == vroot or not final_dir.is_relative_to(vroot) or final_dir.parent != vroot:
+                    raise GenericTamperError("知识包目标目录越界")
+                tmp_dir = Path(tempfile.mkdtemp(prefix=f"{version}.tmp_", dir=str(vroot)))
+                try:
+                    zf.extractall(tmp_dir)
+                    if final_dir.exists():
+                        safe_rmtree(final_dir, ignore_errors=True)
+                    for attempt in range(5):
+                        try:
+                            os.replace(tmp_dir, final_dir)
+                            break
+                        except PermissionError:
+                            if attempt == 4:
+                                raise
+                            gc.collect()
+                            time.sleep(0.1)
+                    for child in versions_dir.iterdir():
+                        if child.is_dir() and child.resolve() != final_dir and ".tmp_" not in child.name:
+                            safe_rmtree(child, ignore_errors=True)
+                    cls._write_state({"version": version, "installed_at": _utcnow_iso()})
+                except Exception:
+                    safe_rmtree(tmp_dir, ignore_errors=True)
+                    raise
+            return {"status": "installed", "version": version}
 
     @classmethod
     def status(cls) -> dict:
@@ -132,21 +199,32 @@ class GenericStore:
 
     @classmethod
     def close(cls) -> None:
-        """释放已加载的本地向量集合句柄与数据库文件锁。"""
-        if cls._collection is not None:
-            try:
-                del cls._collection
-            except Exception:
-                pass
-            cls._collection = None
-        if cls._client is not None:
-            try:
-                del cls._client
-            except Exception:
-                pass
-            cls._client = None
-        cls._loaded_version = None
-        gc.collect()
+        """释放已加载的本地向量集合句柄与 Windows ChromaDB 文件锁。"""
+        with _STORE_LOCK:
+            if cls._collection is not None:
+                try:
+                    del cls._collection
+                except Exception:
+                    pass
+                cls._collection = None
+            if cls._client is not None:
+                try:
+                    if hasattr(cls._client, "close"):
+                        cls._client.close()
+                except Exception:
+                    pass
+                try:
+                    if hasattr(cls._client, "_system") and cls._client._system is not None:
+                        cls._client._system.stop()
+                except Exception:
+                    pass
+                try:
+                    del cls._client
+                except Exception:
+                    pass
+                cls._client = None
+            cls._loaded_version = None
+            gc.collect()
 
     @classmethod
     def _get_collection(cls):
@@ -203,29 +281,38 @@ class GenericStore:
         version: str,
         expected_sha256: str | None = None,
     ) -> dict:
-        """从本机磁盘离线导入知识包（支持 SHA-256 完整性校验、同版本幂等与原子切换）。"""
-        cls.close()
-        clean_ver = (version or "").strip()
-        if not clean_ver or "/" in clean_ver or "\\" in clean_ver or ".." in clean_ver:
-            raise GenericTamperError("知识包版本号格式非法")
+        """从本机磁盘离线导入知识包（强制版本号安全、禁 UNC、SHA-256 校验、防压缩炸弹与原子切换）。"""
+        with _STORE_LOCK:
+            cls.close()
+            clean_ver = _validate_pack_version(version)
 
-        state = cls._read_state()
-        if state and state.get("version") == clean_ver and cls._version_dir(clean_ver).exists():
-            return {"status": "already_installed", "version": clean_ver}
+            try:
+                clean_path = reject_unc_or_device_path(pack_path)
+            except ValueError as e:
+                raise GenericTamperError(str(e)) from e
 
-        p = Path(pack_path)
-        if not p.is_file():
-            raise GenericPackageNotFoundError(f"本地离线知识包文件不存在：{pack_path}")
+            state = cls._read_state()
+            if state and state.get("version") == clean_ver and cls._version_dir(clean_ver).exists():
+                return {"status": "already_installed", "version": clean_ver}
 
-        zip_bytes = p.read_bytes()
-        if expected_sha256:
+            p = Path(clean_path)
+            if not p.is_file():
+                raise GenericPackageNotFoundError("本地离线知识包文件不存在")
+
+            if p.stat().st_size > _MAX_PACK_ZIP_BYTES:
+                raise GenericTamperError("知识包体积超过 500 MB 安全上限")
+
+            exp = (expected_sha256 or "").strip().lower()
+            if not exp:
+                raise GenericTamperError("必须提供 expected_sha256 完整性校验码")
+
+            zip_bytes = p.read_bytes()
             actual = hashlib.sha256(zip_bytes).hexdigest()
-            exp = expected_sha256.strip().lower()
             if actual != exp:
                 raise GenericTamperError(
                     f"sha256 校验失败：期望 {exp[:16]}… 实际 {actual[:16]}…"
                 )
-        try:
-            return cls._install_from_zip_bytes(zip_bytes, version=clean_ver)
-        except zipfile.BadZipFile as e:
-            raise GenericTamperError(f"知识包压缩文件损坏：{e}") from e
+            try:
+                return cls._install_from_zip_bytes(zip_bytes, version=clean_ver, verified_sha256=True)
+            except zipfile.BadZipFile as e:
+                raise GenericTamperError(f"知识包压缩文件损坏：{e}") from e

@@ -331,7 +331,7 @@ async def capture_all_steps(cdp_port: int, ui_url: str) -> None:
 
 
 def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    from build_demo_sample import _load_font as _shared_load_font
+    from scripts.build_demo_sample import _load_font as _shared_load_font
 
     return _shared_load_font(size, bold=bold)
 
@@ -476,23 +476,26 @@ def run_capture() -> None:
         env["ENGINE_DATA_DIR"] = str(isolated_data)
 
         try:
-            print("[1/4] Starting isolated backend engine on 127.0.0.1:8001...")
+            engine_port = _find_free_port(18001)
+            print(f"[1/4] Starting isolated backend engine on 127.0.0.1:{engine_port}...")
             engine_proc = subprocess.Popen(
-                [sys.executable, "-m", "uvicorn", "engine.app.main:app", "--host", "127.0.0.1", "--port", "8001"],
+                [sys.executable, "-m", "uvicorn", "engine.app.main:app", "--host", "127.0.0.1", "--port", str(engine_port)],
                 cwd=str(REPO_ROOT),
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            _wait_http("http://127.0.0.1:8001/health", timeout=25)
+            _wait_http(f"http://127.0.0.1:{engine_port}/health", timeout=25)
+            if engine_proc.poll() is not None:
+                raise RuntimeError(f"隔离后端引擎异常退出（exit={engine_proc.returncode}），中止截图以防连接本机真实业务引擎！")
 
             print(f"[2/4] Starting frontend preview server on 127.0.0.1:{ui_port}...")
+            npx_exe = shutil.which("npx") or "npx"
             vite_proc = subprocess.Popen(
-                f"npx vite preview --host 127.0.0.1 --port {ui_port}",
+                [npx_exe, "vite", "preview", "--host", "127.0.0.1", "--port", str(ui_port)],
                 cwd=str(REPO_ROOT / "desktop"),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                shell=True,
             )
             _wait_http(f"http://127.0.0.1:{ui_port}", timeout=20)
 

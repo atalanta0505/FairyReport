@@ -44,28 +44,40 @@ export function buildLlmConfigFromSettings(
   };
 }
 
+/** 严格校验外部链接仅允许 http/https 协议，杜绝 file:/javascript:/ms-msdt: 等危险协议 */
+export function isSafeHttpUrl(rawUrl: string | undefined): rawUrl is string {
+  if (!rawUrl || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 /** 在系统默认浏览器中打开外部链接（优先 Tauri shell，回退本地引擎或 window.open） */
 export async function openExternalWebUrl(
   baseUrl: string,
   url: string | undefined,
   onMissing: () => void,
 ): Promise<void> {
-  if (!url) {
+  if (!isSafeHttpUrl(url)) {
     onMissing();
     return;
   }
+  const safeUrl = url.trim();
   try {
     const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
+    await open(safeUrl);
   } catch {
     try {
       if (baseUrl) {
-        await engineApi.openWebUrl(baseUrl, url);
+        await engineApi.openWebUrl(baseUrl, safeUrl);
       } else {
-        window.open(url, "_blank");
+        window.open(safeUrl, "_blank", "noopener,noreferrer");
       }
     } catch {
-      window.open(url, "_blank");
+      window.open(safeUrl, "_blank", "noopener,noreferrer");
     }
   }
 }

@@ -150,11 +150,22 @@ def test_export_consulting_docx_creates_valid_word_document(tmp_path: Path):
         project="test_mcp_export",
         report_type="可行性研究报告",
         author_org="智算工程咨询研究院",
-        output_path=str(out_docx),
+        output_path="test_mcp_report.docx",
     )
     assert res["status"] == "ok"
     assert os.path.isfile(res["path"])
     assert res["size_bytes"] > 5000
+    assert Path(res["path"]).parent.name == "exports"
+
+    # 越界绝对路径应被安全拒绝
+    bad = export_consulting_docx(
+        chapters=chapters,
+        title="越界测试",
+        project="test_mcp_export",
+        output_path=str(out_docx),
+    )
+    assert bad["status"] == "error"
+    assert "安全拒绝" in bad["error"]
 
     doc = Document(res["path"])
     full_text = "\n".join(p.text for p in doc.paragraphs)
@@ -164,6 +175,8 @@ def test_export_consulting_docx_creates_valid_word_document(tmp_path: Path):
 
 
 def test_prompt_and_no_key_fallback(monkeypatch):
+    from engine.app.config import settings
+
     prompt_text = consulting_report_workflow(
         report_type="资金申请报告",
         topic="城市地下管网更新改造项目",
@@ -173,8 +186,12 @@ def test_prompt_and_no_key_fallback(monkeypatch):
     assert "get_report_blueprint" in prompt_text
     assert "verify_report_consistency" in prompt_text
 
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(settings, "llm_api_key", "")
+    monkeypatch.setattr(settings, "deepseek_api_key", "")
+    monkeypatch.setattr(settings, "openai_api_key", "")
     no_key_res = draft_chapter_with_engine(
         report_type="可行性研究报告",
         outline_md="# 第一章 概述",
@@ -186,8 +203,8 @@ def test_prompt_and_no_key_fallback(monkeypatch):
     assert "retrieve_report_evidence" in no_key_res["message"]
 
 
-def test_pyproject_bundles_templates_and_patterns():
-    """确保 uvx / pip 从仓库安装时，15 类大纲 JSON 与 15 套封面模板均随包打入。"""
+def test_pyproject_bundles_templates_cleanly():
+    """确保 uvx / pip 从仓库安装时，15 类大纲 JSON 随包打入且不含已下线的 pattern/ 死资产。"""
     import tomllib
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -195,9 +212,9 @@ def test_pyproject_bundles_templates_and_patterns():
     find_cfg = data["tool"]["setuptools"]["packages"]["find"]
     assert find_cfg.get("namespaces") is True
     assert "generic_knowledge*" in find_cfg["include"]
-    assert "pattern*" in find_cfg["include"]
+    assert "pattern*" not in find_cfg["include"]
     pkg_data = data["tool"]["setuptools"]["package-data"].get("*", [])
-    assert "*.json" in pkg_data and "*.docx" in pkg_data
+    assert "*.json" in pkg_data
 
 
 def test_ingest_project_materials_supports_directory_scan(tmp_path: Path):

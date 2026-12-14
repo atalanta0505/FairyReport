@@ -4,8 +4,11 @@
 摄取：按本地文件路径解析-分块-向量化入库（重复摄取 upsert 覆盖）。
 """
 import base64
+import logging
 import os
 import shutil
+import tempfile
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -14,14 +17,18 @@ from sqlalchemy.orm import Session
 
 from .. import db as db_module
 from .. import models
-from ..config import settings
+from ..config import reject_unc_or_device_path, sanitize_upload_filename, settings
 from ..embedding import get_embedder
 from ..projects.router import get_project_or_404
 from .chunking import ALLOWED_EXTS, chunk_text
 from .converters import to_markdown
 from .vectorstore import ProjectVectorStore
 
+_logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{name}/materials", tags=["materials"])
+
+MAX_MATERIAL_FILE_BYTES = 50 * 1024 * 1024
+MAX_BATCH_FILES = 50
 
 
 class IngestRequest(BaseModel):
@@ -208,23 +215,30 @@ def ingest_materials(
     store = ProjectVectorStore.get(name, vector_dir)
     embedder = get_embedder()
 
-    results: list[IngestResult] = []
-    for fpath in body.file_paths:
-        fpath = fpath.strip()
+    if len(body.file_paths) > MAX_BATCH_FILES:
+        raise HTTPException(status_code=400, detail=f"单次最多摄取 {MAX_BATCH_FILES} 个文件")
+
+    # 预校验全部路径（先拒 UNC 与非法扩展名，再检查文件存在性与大小，防止存在性探测与 NTLM 泄露）
+    validated_paths: list[str] = []
+    for raw_path in body.file_paths:
+        try:
+            fpath = reject_unc_or_device_path(raw_path)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         filename = os.path.basename(fpath)
         ext = os.path.splitext(filename)[1].lower()
-
-        # 路径不存在 → 4xx
-        if not os.path.exists(fpath):
-            raise HTTPException(
-                status_code=400, detail=f"路径不存在：{fpath}"
-            )
-        # 扩展名非法 → 4xx
         if ext not in ALLOWED_EXTS:
             raise HTTPException(
                 status_code=415, detail=f"不支持的扩展名：{ext}（仅支持 docx/xlsx/csv/pdf/md/txt）"
             )
+        if not os.path.isfile(fpath) or os.path.islink(fpath):
+            raise HTTPException(status_code=400, detail=f"文件不存在或不可访问：{filename}")
+        if os.path.getsize(fpath) > MAX_MATERIAL_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"文件超过 50 MB 上限：{filename}")
+        validated_paths.append(fpath)
 
+    results: list[IngestResult] = []
+    for fpath in validated_paths:
         res = _process_file(session, proj, store, embedder, fpath, copy_dest_dir=str(files_dir))
         results.append(res)
 
@@ -247,25 +261,64 @@ def upload_materials(
     store = ProjectVectorStore.get(name, vector_dir)
     embedder = get_embedder()
 
-    results: list[IngestResult] = []
+    if len(body.files) > MAX_BATCH_FILES:
+        raise HTTPException(status_code=400, detail=f"单次最多上传 {MAX_BATCH_FILES} 个文件")
+
+    # 预校验全部上传项：清洗文件名（禁 NTFS ADS 冒号/保留名）、校验扩展名、严格 Base64 与体积上限
+    staged_items: list[tuple[str, bytes]] = []
     for item in body.files:
-        filename = os.path.basename(item.filename.strip())
+        try:
+            filename = sanitize_upload_filename(item.filename)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         ext = os.path.splitext(filename)[1].lower()
         if ext not in ALLOWED_EXTS:
             raise HTTPException(
                 status_code=415, detail=f"不支持的扩展名：{ext}（仅支持 docx/xlsx/csv/pdf/md/txt）"
             )
+        if len(item.content_base64) > int(MAX_MATERIAL_FILE_BYTES * 1.4):
+            raise HTTPException(status_code=413, detail=f"文件超过 50 MB 上限：{filename}")
         try:
-            content_bytes = base64.b64decode(item.content_base64)
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Base64 解码失败: {e}")
+            content_bytes = base64.b64decode(item.content_base64, validate=True)
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Base64 解码失败：{filename}")
+        if len(content_bytes) > MAX_MATERIAL_FILE_BYTES:
+            raise HTTPException(status_code=413, detail=f"文件超过 50 MB 上限：{filename}")
+        staged_items.append((filename, content_bytes))
 
-        dest_path = os.path.join(str(files_dir), filename)
-        with open(dest_path, "wb") as f:
-            f.write(content_bytes)
-
-        res = _process_file(session, proj, store, embedder, dest_path, copy_dest_dir=None)
-        results.append(res)
+    results: list[IngestResult] = []
+    for filename, content_bytes in staged_items:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".upload_",
+            suffix=os.path.splitext(filename)[1].lower(),
+            dir=str(files_dir),
+        )
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(content_bytes)
+            dest_path = str((files_dir / filename).resolve())
+            if not Path(dest_path).is_relative_to(files_dir.resolve()):
+                raise HTTPException(status_code=400, detail="上传目标路径越界")
+            os.replace(tmp_path, dest_path)
+            res = _process_file(session, proj, store, embedder, dest_path, copy_dest_dir=None)
+            if res.status == "error":
+                try:
+                    os.remove(dest_path)
+                except OSError:
+                    pass
+            results.append(res)
+        except HTTPException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
+        except Exception:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     return results
 

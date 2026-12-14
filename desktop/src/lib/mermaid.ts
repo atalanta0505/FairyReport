@@ -101,6 +101,40 @@ function estimateTextWidth(text: string, fontSize = 12): number {
   return Math.max(w, 20);
 }
 
+const SAFE_SVG_COLOR_RE =
+  /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|url\(#mermaid-[a-zA-Z0-9_-]+\))$/;
+const SAFE_SVG_WIDTH_RE = /^\d+(\.\d+)?(px)?$/;
+const SAFE_SVG_DASH_RE = /^[\d.,\s]+$/;
+
+function sanitizeMermaidStyleValue(key: string, rawVal: string): string | null {
+  const v = rawVal.trim();
+  if (!v) return null;
+  if (key === "fill" || key === "stroke" || key === "color") {
+    return SAFE_SVG_COLOR_RE.test(v) ? v : null;
+  }
+  if (key === "stroke-width") {
+    return SAFE_SVG_WIDTH_RE.test(v) ? v : null;
+  }
+  if (key === "stroke-dasharray") {
+    return SAFE_SVG_DASH_RE.test(v) ? v : null;
+  }
+  return null;
+}
+
+function parseMermaidStylePairs(styleStr: string): Record<string, string> {
+  const styles: Record<string, string> = {};
+  const pairs = styleStr.split(/[,;\s]+/);
+  for (const p of pairs) {
+    const colonIdx = p.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const k = p.slice(0, colonIdx).trim().toLowerCase();
+    const rawV = p.slice(colonIdx + 1).trim();
+    const safeV = sanitizeMermaidStyleValue(k, rawV);
+    if (safeV) styles[k] = safeV;
+  }
+  return styles;
+}
+
 /**
  * 将长文本按最大字符长度自动分行
  */
@@ -334,13 +368,7 @@ export function parseMermaid(code: string): ParsedMermaidDiagram {
     const classDefMatch = line.match(/^classDef\s+([a-zA-Z0-9_\-\u4e00-\u9fa5]+)\s+(.+)$/i);
     if (classDefMatch) {
       const clsName = classDefMatch[1];
-      const styleStr = classDefMatch[2];
-      const styles: Record<string, string> = {};
-      const pairs = styleStr.split(/[,;\s]+/);
-      for (const p of pairs) {
-        const [k, v] = p.split(":");
-        if (k && v) styles[k.trim()] = v.trim();
-      }
+      const styles = parseMermaidStylePairs(classDefMatch[2]);
       classDefs.set(clsName, styles);
       continue;
     }
@@ -362,13 +390,7 @@ export function parseMermaid(code: string): ParsedMermaidDiagram {
     const styleMatch = line.match(/^style\s+([a-zA-Z0-9_\-\u4e00-\u9fa5]+)\s+(.+)$/i);
     if (styleMatch) {
       const targetId = styleMatch[1];
-      const styleStr = styleMatch[2];
-      const styles: Record<string, string> = {};
-      const pairs = styleStr.split(/[,;\s]+/);
-      for (const p of pairs) {
-        const [k, v] = p.split(":");
-        if (k && v) styles[k.trim()] = v.trim();
-      }
+      const styles = parseMermaidStylePairs(styleMatch[2]);
       if (nodes.has(targetId)) {
         nodes.get(targetId)!.style = {
           ...(nodes.get(targetId)!.style || {}),
@@ -723,19 +745,30 @@ function renderNodeShapeSvg(node: MermaidNode, classDefs: Map<string, Record<str
 
   if (className && classDefs.has(className)) {
     const def = classDefs.get(className)!;
-    if (def.fill) fill = def.fill;
-    if (def.stroke) stroke = def.stroke;
-    if (def["stroke-width"]) strokeWidth = def["stroke-width"];
-    if (def.color) textColor = def.color;
+    if (def.fill && sanitizeMermaidStyleValue("fill", def.fill)) fill = def.fill;
+    if (def.stroke && sanitizeMermaidStyleValue("stroke", def.stroke)) stroke = def.stroke;
+    if (def["stroke-width"] && sanitizeMermaidStyleValue("stroke-width", def["stroke-width"])) {
+      strokeWidth = def["stroke-width"];
+    }
+    if (def.color && sanitizeMermaidStyleValue("color", def.color)) textColor = def.color;
   }
 
   if (style) {
-    if (style.fill) fill = style.fill;
-    if (style.stroke) stroke = style.stroke;
-    if (style["stroke-width"]) strokeWidth = style["stroke-width"];
-    if (style.color) textColor = style.color;
-    if (style["stroke-dasharray"]) strokeDash = ` stroke-dasharray="${style["stroke-dasharray"]}"`;
+    if (style.fill && sanitizeMermaidStyleValue("fill", style.fill)) fill = style.fill;
+    if (style.stroke && sanitizeMermaidStyleValue("stroke", style.stroke)) stroke = style.stroke;
+    if (style["stroke-width"] && sanitizeMermaidStyleValue("stroke-width", style["stroke-width"])) {
+      strokeWidth = style["stroke-width"];
+    }
+    if (style.color && sanitizeMermaidStyleValue("color", style.color)) textColor = style.color;
+    if (style["stroke-dasharray"] && sanitizeMermaidStyleValue("stroke-dasharray", style["stroke-dasharray"])) {
+      strokeDash = ` stroke-dasharray="${escapeSvgText(style["stroke-dasharray"])}"`;
+    }
   }
+
+  fill = escapeSvgText(fill);
+  stroke = escapeSvgText(stroke);
+  strokeWidth = escapeSvgText(strokeWidth);
+  textColor = escapeSvgText(textColor);
 
   if (fill === "url(#mermaid-grad-blue)") {
     if (shape === "diamond") {

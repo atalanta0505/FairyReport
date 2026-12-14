@@ -7,6 +7,29 @@
 import { fetch as pluginFetch } from "@tauri-apps/plugin-http";
 import { isTauri } from "./state";
 
+let _engineAuthToken = "";
+
+/** 设置本地引擎会话鉴权令牌（由 Tauri 启动引擎后下发） */
+export function setEngineAuthToken(token: string): void {
+  _engineAuthToken = (token || "").trim();
+}
+
+/** 读取当前本地引擎会话鉴权令牌 */
+export function getEngineAuthToken(): string {
+  return _engineAuthToken;
+}
+
+function withEngineAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const h: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(extra || {}),
+  };
+  if (_engineAuthToken && !h["X-Engine-Token"] && !h["Authorization"]) {
+    h["X-Engine-Token"] = _engineAuthToken;
+  }
+  return h;
+}
+
 function engineFetch(input: string | URL, init?: RequestInit): Promise<Response> {
   if (
     isTauri() ||
@@ -112,10 +135,7 @@ async function request<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...((options.headers as Record<string, string>) || {}),
-  };
+  const headers = withEngineAuthHeaders(options.headers as Record<string, string> | undefined);
 
   let resp: Response;
   try {
@@ -416,10 +436,7 @@ async function consumeSseEndpoint(
 ): Promise<void> {
   const resp = await engineFetch(joinUrl(baseUrl, path), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(handlers.headers || {}),
-    },
+    headers: withEngineAuthHeaders(handlers.headers),
     body: JSON.stringify(body),
     signal: handlers.signal,
   });
@@ -1025,7 +1042,8 @@ export async function exportMd(
 export function getExportDownloadUrl(baseUrl: string, filenameOrPath: string): string {
   const cleanBase = baseUrl.replace(/\/+$/, "");
   const cleanFname = filenameOrPath.replace(/^.*[\\\/]/, "");
-  return `${cleanBase}/export/download/${encodeURIComponent(cleanFname)}`;
+  const base = `${cleanBase}/export/download/${encodeURIComponent(cleanFname)}`;
+  return _engineAuthToken ? `${base}?token=${encodeURIComponent(_engineAuthToken)}` : base;
 }
 
 /** 在系统资源管理器中打开导出文件夹（或高亮选中导出的成果文件） */

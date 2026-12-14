@@ -191,21 +191,9 @@ async function handlePickFiles() {
     return;
   }
   try {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({
-      multiple: true,
-      filters: [
-        {
-          name: "支持的文件 (*.docx, *.xlsx, *.csv, *.md, *.txt, *.pdf)",
-          extensions: ["docx", "xlsx", "csv", "md", "txt", "pdf"],
-        },
-      ],
-    });
-
-    if (!selected) return;
-
-    const paths = Array.isArray(selected) ? selected : [selected];
-    if (paths.length === 0) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    const paths = await invoke<string[]>("pick_material_files");
+    if (!paths || paths.length === 0) return;
 
     await doIngest(paths);
   } catch (err) {

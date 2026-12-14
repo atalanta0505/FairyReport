@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import zipfile
@@ -117,7 +118,7 @@ def audit_staged_files(stage_root: Path):
 
             # 3. 扫描文本文件内容中的潜在硬编码密钥（排除 .env.example 及超大文件）
             if f != ".env.example" and file_path.stat().st_size < 1024 * 1024 and file_path.suffix.lower() in {
-                ".py", ".json", ".ts", ".vue", ".html", ".js", ".md", ".sh", ".bat", ".yml", ".yaml", ".txt"
+                ".py", ".json", ".ts", ".vue", ".html", ".js", ".md", ".sh", ".bat", ".ps1", ".toml", ".ini", ".yml", ".yaml", ".txt"
             }:
                 try:
                     content = file_path.read_text(encoding="utf-8", errors="ignore")
@@ -141,6 +142,16 @@ def audit_staged_files(stage_root: Path):
     print("  * 0 个人业务项目数据 (data/projects/)")
     print("  * 0 开发与构建杂质 (node_modules / target / __pycache__)")
 
+def collect_tracked_files() -> list[Path]:
+    """仅从 Git 已跟踪清单收集源码文件，彻底杜绝 .gitignore 私密脚本与未追踪文件泄漏。"""
+    out = subprocess.check_output(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
+        stderr=subprocess.PIPE,
+    )
+    rel_paths = [p for p in out.decode("utf-8", errors="strict").split("\0") if p]
+    return [REPO_ROOT / p for p in rel_paths]
+
+
 def main():
     start_time = time.time()
     print("==================================================")
@@ -153,56 +164,31 @@ def main():
         shutil.rmtree(STAGE_DIR.parent, ignore_errors=True)
     STAGE_DIR.mkdir(parents=True, exist_ok=True)
 
-    print("\n[PACK] 正在收集与装配接续开发源码资产...")
+    print("\n[PACK] 正在基于 git ls-files 收集纯净源码资产...")
+    tracked = collect_tracked_files()
+    copied = 0
+    for src in tracked:
+        if not src.is_file():
+            continue
+        rel = src.relative_to(REPO_ROOT)
+        if any(part in EXCLUDE_DIRS for part in rel.parts):
+            continue
+        if src.suffix.lower() in EXCLUDE_EXTS:
+            continue
+        dst = STAGE_DIR / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied += 1
+    print(f"  -> 已拷贝 {copied} 个 Git 追踪源码文件（自动排除全部 .gitignore 与未追踪文件）")
 
-    # (1) 完整 Python 后端引擎（含测试）
-    print("  -> 拷贝 engine/ ...")
-    safe_copy_tree(REPO_ROOT / "engine", STAGE_DIR / "engine")
-
-    # (2) 完整前端工程与桌面外壳（排除 node_modules 与 target）
-    print("  -> 拷贝 desktop/ (前端Vue3源码 + Tauri2外壳) ...")
-    safe_copy_tree(REPO_ROOT / "desktop", STAGE_DIR / "desktop")
-
-    # (3) 通用行业规程库
-    print("  -> 拷贝 generic_knowledge/ ...")
-    safe_copy_tree(REPO_ROOT / "generic_knowledge", STAGE_DIR / "generic_knowledge")
-
-    # (4) 开发与构建脚本
-    print("  -> 拷贝 scripts/ ...")
-    safe_copy_tree(REPO_ROOT / "scripts", STAGE_DIR / "scripts")
-
-    # (6) 文档与架构规范
-    if (REPO_ROOT / "docs").is_dir():
-        print("  -> 拷贝 docs/ ...")
-        safe_copy_tree(REPO_ROOT / "docs", STAGE_DIR / "docs")
-
-    # (7) 离线向量模型 (免去新电脑科学上网下载困扰)
+    # 白名单追加离线向量模型（不入 Git，但便携开发必备）
     model_src = REPO_ROOT / "data" / "fastembed_models"
     if model_src.is_dir():
         print("  -> 拷贝 data/fastembed_models/ (离线中文嵌入模型) ...")
         safe_copy_tree(model_src, STAGE_DIR / "data" / "fastembed_models")
 
-    # (8) 纯净数据目录结构
+    # 纯净数据目录结构
     (STAGE_DIR / "data").mkdir(parents=True, exist_ok=True)
-
-    # (9) 根目录核心配置文件
-    root_files = [
-        "pyproject.toml",
-        "server.json",
-        "CHANGELOG.md",
-        "requirements.txt",
-        "requirements-engine.txt",
-        "pytest.ini",
-        "AGENTS.md",
-        "README.md",
-        ".env.example",
-        ".gitignore",
-    ]
-    for rf in root_files:
-        p = REPO_ROOT / rf
-        if p.is_file():
-            print(f"  -> 拷贝 {rf} ...")
-            shutil.copy2(p, STAGE_DIR / rf)
 
     # 2. 执行深度安全与纯净度审计
     audit_staged_files(STAGE_DIR)

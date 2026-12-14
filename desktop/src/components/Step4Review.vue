@@ -500,13 +500,14 @@ async function locateIssueInCanvas(issue: engineApi.ReviewIssue) {
   const canvas = editorCanvasRef.value;
   let targetEl: HTMLElement | null = null;
 
-  // ── 第 1 级：精确查找带 issue-id 的 mark 标签 ──
+  // ── 第 1 级：精确查找带 issue-id 的 mark 标签（禁止字符串拼接选择器防语法/属性注入）──
   if (issue.id) {
-    const mark = canvas.querySelector(
-      `.issue-highlight-mark[data-issue-id="${issue.id}"], mark[data-issue-id="${issue.id}"]`
-    );
-    if (mark) {
-      targetEl = mark as HTMLElement;
+    const marks = canvas.querySelectorAll<HTMLElement>(".issue-highlight-mark[data-issue-id], mark[data-issue-id]");
+    for (const m of marks) {
+      if (m.getAttribute("data-issue-id") === issue.id) {
+        targetEl = m;
+        break;
+      }
     }
   }
 

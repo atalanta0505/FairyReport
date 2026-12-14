@@ -9,11 +9,11 @@
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path as ApiPath
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from ..config import settings
+from ..config import settings, validate_project_name
 from . import templates_loader as tmpl
 from .llm_client import LLMClient, LLMError
 from .outline import DYNAMIC_OPINION_REPORT_TYPES, OutlineGenerator, _extract_chapter_titles
@@ -101,18 +101,31 @@ class OutlineRequest(BaseModel):
     report_type: str
     llm_config: LLMConfig
 
+    @field_validator("project")
+    @classmethod
+    def _check_project(cls, v: str) -> str:
+        s = (v or "").strip()
+        return validate_project_name(s) if s else ""
+
 
 class ChapterRequest(BaseModel):
     project: str = ""
     report_type: str
     outline_md: str
-    chapter_seq: int
+    chapter_seq: int = Field(..., ge=1)
     stream: bool = False
     llm_config: LLMConfig
     topic: str = ""
     report_name: str = ""
     predecessor_chapters: dict = Field(default_factory=dict)
     writing_hint: str = ""
+    include_web: bool = False
+
+    @field_validator("project")
+    @classmethod
+    def _check_project(cls, v: str) -> str:
+        s = (v or "").strip()
+        return validate_project_name(s) if s else ""
 
 
 class ReviewRequest(BaseModel):
@@ -172,8 +185,15 @@ def _sse_stage(stage: str, message: str) -> str:
     return _sse_json({"type": "stage", "stage": stage, "message": message})
 
 
+def _safe_project_dir(name: str):
+    try:
+        return settings.project_dir(name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 def _load_project_json(name: str, filename: str, model_cls):
-    p = settings.project_dir(name) / filename
+    p = _safe_project_dir(name) / filename
     if p.exists():
         try:
             with open(p, "r", encoding="utf-8") as f:
@@ -184,7 +204,7 @@ def _load_project_json(name: str, filename: str, model_cls):
 
 
 def _save_project_json(name: str, filename: str, data):
-    pdir = settings.project_dir(name)
+    pdir = _safe_project_dir(name)
     pdir.mkdir(parents=True, exist_ok=True)
     if not getattr(data, "updated_at", ""):
         data.updated_at = datetime.now(timezone.utc).isoformat()
@@ -194,7 +214,7 @@ def _save_project_json(name: str, filename: str, data):
 
 
 def _read_outline_file(name: str) -> OutlineData:
-    p = settings.project_dir(name) / "outline.json"
+    p = _safe_project_dir(name) / "outline.json"
     if not p.exists():
         return OutlineData()
     outline_data: OutlineData = _load_project_json(name, "outline.json", OutlineData)
@@ -242,8 +262,9 @@ def get_project_chapters(name: str):
 
 
 @router.post("/projects/{name}/chapters/{seq}", response_model=ChaptersData)
-def save_project_chapter(name: str, seq: int, req: ChapterSaveRequest):
+def save_project_chapter(name: str, req: ChapterSaveRequest, seq: int = ApiPath(..., ge=1)):
     """保存单章 markdown 内容到 chapters.json 并落盘 chapters/chapter_{seq}.md。"""
+    pdir = _safe_project_dir(name)
     skeleton = ""
     try:
         outline_data = _read_outline_file(name)
@@ -258,7 +279,7 @@ def save_project_chapter(name: str, seq: int, req: ChapterSaveRequest):
     data.updated_at = datetime.now(timezone.utc).isoformat()
     _write_chapters_file(name, data)
 
-    ch_dir = settings.project_dir(name) / "chapters"
+    ch_dir = pdir / "chapters"
     ch_dir.mkdir(parents=True, exist_ok=True)
     md_file = ch_dir / f"chapter_{seq}.md"
     try:
@@ -271,15 +292,16 @@ def save_project_chapter(name: str, seq: int, req: ChapterSaveRequest):
 
 
 @router.delete("/projects/{name}/chapters/{seq}")
-def delete_project_chapter(name: str, seq: int):
+def delete_project_chapter(name: str, seq: int = ApiPath(..., ge=1)):
     """从 chapters.json 中移除单章并删除对应 markdown 文件。"""
+    pdir = _safe_project_dir(name)
     data = _read_chapters_file(name)
     if str(seq) in data.chapters:
         del data.chapters[str(seq)]
         data.updated_at = datetime.now(timezone.utc).isoformat()
         _write_chapters_file(name, data)
 
-    md_file = settings.project_dir(name) / "chapters" / f"chapter_{seq}.md"
+    md_file = pdir / "chapters" / f"chapter_{seq}.md"
     if md_file.exists():
         try:
             md_file.unlink()
@@ -305,7 +327,7 @@ def get_project_reviews(name: str):
 
 
 @router.post("/projects/{name}/reviews/{seq}", response_model=ReviewsData)
-def save_project_review(name: str, seq: int, req: ReviewSaveRequest):
+def save_project_review(name: str, req: ReviewSaveRequest, seq: int = ApiPath(..., ge=1)):
     """保存项目单章专家审阅诊断结果到 reviews.json。"""
     data = _read_reviews_file(name)
     data.reviews[str(seq)] = req.review
@@ -315,7 +337,7 @@ def save_project_review(name: str, seq: int, req: ReviewSaveRequest):
 
 
 @router.delete("/projects/{name}/reviews/{seq}")
-def delete_project_review(name: str, seq: int):
+def delete_project_review(name: str, seq: int = ApiPath(..., ge=1)):
     """删除单章审阅记录。"""
     data = _read_reviews_file(name)
     if str(seq) in data.reviews:
@@ -349,7 +371,7 @@ def save_project_full_review(name: str, data: FullReviewData):
 @router.delete("/projects/{name}/full_review")
 def delete_project_full_review(name: str):
     """删除全书专家审阅档案 full_review.json。"""
-    p = settings.project_dir(name) / "full_review.json"
+    p = _safe_project_dir(name) / "full_review.json"
     if p.exists():
         try:
             p.unlink()
