@@ -76,12 +76,12 @@ export function escapeHtml(text: string): string {
 
 export function unescapeHtml(text: string): string {
   return text
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ");
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&");
 }
 
 /**
@@ -102,6 +102,8 @@ export function formatInline(text: string): string {
   });
 
   // 3. 来源引用语义化内联标签：【源:...】、【网:...】、【标:...】、【规:...】与 [Z]
+  //    用占位符隔离 HTML 属性，防止文件名中的下划线（如 my_file_v2.pdf）被后续斜体正则撕裂属性
+  const refSpans: string[] = [];
   escaped = escaped.replace(
     /【(源|材料|网|网络|标|标准|规|规程|法|法规)([:：][^】]+)】/g,
     (_match, prefix: string, rest: string) => {
@@ -121,7 +123,11 @@ export function formatInline(text: string): string {
       }
       const escapedTitle = escapeHtml(unescapeHtml(content));
       const rawTag = `【${prefix}${colon}${content}】`;
-      return `<span class="inline-ref-tag type-${type}" data-ref-type="${type}" data-ref-title="${escapedTitle}" title="点击查看参考资料出处">${rawTag}</span>`;
+      const idx = refSpans.length;
+      refSpans.push(
+        `<span class="inline-ref-tag type-${type}" data-ref-type="${type}" data-ref-title="${escapedTitle}" title="点击查看参考资料出处">${rawTag}</span>`,
+      );
+      return `\uFFF0REF${idx}\uFFF0`;
     }
   );
 
@@ -132,28 +138,31 @@ export function formatInline(text: string): string {
       const identifier = s ? `标准规范依据 [Z-${s}]` : "标准规范规程库 [Z]";
       const rawTag = s ? `[Z-${s}]` : "[Z]";
       const escapedTitle = escapeHtml(identifier);
-      return `<span class="inline-ref-tag type-standard" data-ref-type="standard" data-ref-title="${escapedTitle}" title="点击查看参考资料出处">${rawTag}</span>`;
+      const idx = refSpans.length;
+      refSpans.push(
+        `<span class="inline-ref-tag type-standard" data-ref-type="standard" data-ref-title="${escapedTitle}" title="点击查看参考资料出处">${rawTag}</span>`,
+      );
+      return `\uFFF0REF${idx}\uFFF0`;
     }
   );
 
   // 4. 粗斜体 ***text***
   escaped = escaped.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
 
-  // 5. 粗体 **bold** 或 __bold__
+  // 5. 粗体 **bold** 或词边界 __bold__
   escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  escaped = escaped.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  escaped = escaped.replace(/(?<![\w\u4e00-\u9fa5])__([^_\n]+)__(?![\w\u4e00-\u9fa5])/g, "<strong>$1</strong>");
 
-  // 6. 斜体 *italic* 或 _italic_
+  // 6. 斜体 *italic* 或词边界 _italic_（避免破坏 foo_bar_baz / 变量名 / 文件名）
   escaped = escaped.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "<em>$1</em>");
-  escaped = escaped.replace(/(?<!_)_([^_]+)_(?!_)/g, "<em>$1</em>");
+  escaped = escaped.replace(/(?<![\w\u4e00-\u9fa5])_([^_\n]+)_(?![\w\u4e00-\u9fa5])/g, "<em>$1</em>");
 
   // 7. 删除线 ~~deleted~~
   escaped = escaped.replace(/~~([^~]+)~~/g, "<del>$1</del>");
 
-  // 8. 还原行内代码
-  escaped = escaped.replace(/\uFFF0CODE(\d+)\uFFF0/g, (_match, idx) => {
-    return codeBlocks[Number(idx)] || "";
-  });
+  // 8. 还原来源引用标签与行内代码（使用函数式替换避免 $ 特殊模式）
+  escaped = escaped.replace(/\uFFF0REF(\d+)\uFFF0/g, (_match, idx) => refSpans[Number(idx)] || "");
+  escaped = escaped.replace(/\uFFF0CODE(\d+)\uFFF0/g, (_match, idx) => codeBlocks[Number(idx)] || "");
 
   return escaped;
 }
@@ -959,6 +968,51 @@ function stripRefAndHighlightHtml(html: string): string {
 }
 
 /**
+ * 按平衡 <div> 嵌套深度查找并替换带指定特征的顶层 <div ...>...</div> 块，
+ * 避免固定闭合 </div> 数量导致 Mermaid 卡片截断或占位容器泄漏。
+ */
+function replaceBalancedDivBlocks(
+  input: string,
+  openTagRegex: RegExp,
+  replacer: (openTag: string, fullBlock: string) => string,
+): string {
+  let result = "";
+  let cursor = 0;
+  const tagScan = /<\/?div\b[^>]*>/gi;
+
+  while (cursor < input.length) {
+    openTagRegex.lastIndex = cursor;
+    const m = openTagRegex.exec(input);
+    if (!m) {
+      result += input.slice(cursor);
+      break;
+    }
+    const startIdx = m.index;
+    result += input.slice(cursor, startIdx);
+
+    let depth = 1;
+    tagScan.lastIndex = startIdx + m[0].length;
+    let endIdx = input.length;
+    let tm: RegExpExecArray | null;
+    while ((tm = tagScan.exec(input)) !== null) {
+      if (tm[0].startsWith("</")) {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = tm.index + tm[0].length;
+          break;
+        }
+      } else if (!tm[0].endsWith("/>")) {
+        depth += 1;
+      }
+    }
+    const fullBlock = input.slice(startIdx, endIdx);
+    result += replacer(m[0], fullBlock);
+    cursor = endIdx;
+  }
+  return result;
+}
+
+/**
  * 将 HTML 还原转换回标准 Markdown 格式
  * 用于 contenteditable 编辑后同步回 Markdown 数据源
  */
@@ -968,27 +1022,46 @@ export function htmlToMarkdown(html: string): string {
   }
 
   let text = html.replace(/\r\n/g, "\n");
+  const protectedBlocks: string[] = [];
+  const stashBlock = (mdBlock: string): string => {
+    const idx = protectedBlocks.length;
+    protectedBlocks.push(mdBlock);
+    return `\n\n\uFFF0FENCE${idx}\uFFF0\n\n`;
+  };
 
-  // 0. Mermaid 流程图卡片还原：<div class="mermaid-container" data-mermaid-code="...">...</div> -> ```mermaid\n...\n```
-  text = text.replace(
-    /<div[^>]*\bclass="[^"]*\bmermaid-container\b[^"]*"[^>]*\bdata-mermaid-code="([^"]*)"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/gi,
-    (_match, encodedCode) => {
-      const code = unescapeHtml(encodedCode).trim();
-      return `\n\n\`\`\`mermaid\n${code}\n\`\`\`\n\n`;
-    }
+  // 0a. 剥离未生成章节占位容器（防止引导文案被保存为正式章节正文）
+  text = replaceBalancedDivBlocks(
+    text,
+    /<div\b[^>]*\bclass="[^"]*\bunwritten-chapter-placeholder\b[^"]*"[^>]*>/gi,
+    () => "",
   );
-  text = text.replace(
-    /<div[^>]*\bdata-mermaid-code="([^"]*)"[^>]*>[\s\S]*?<\/div>/gi,
-    (_match, encodedCode) => {
-      const code = unescapeHtml(encodedCode).trim();
-      return `\n\n\`\`\`mermaid\n${code}\n\`\`\`\n\n`;
-    }
+
+  // 0b. Mermaid 流程图卡片按平衡 <div> 深度整体还原并用占位符保护（根治单次编辑倍增污染）
+  text = replaceBalancedDivBlocks(
+    text,
+    /<div\b[^>]*\bdata-mermaid-code="[^"]*"[^>]*>/gi,
+    (openTag) => {
+      const codeMatch = openTag.match(/\bdata-mermaid-code="([^"]*)"/i);
+      const code = codeMatch ? unescapeHtml(codeMatch[1]).trim() : "";
+      if (!code) return "";
+      return stashBlock(`\`\`\`mermaid\n${code}\n\`\`\``);
+    },
   );
 
   // 1-2. 还原来源引用标签并剥离审阅高亮标记
   text = stripRefAndHighlightHtml(text);
 
-  // 3. 表格转换 <table>...</table> -> Markdown 表格
+  // 3. 代码块 <pre><code class="language-xyz">...</code></pre> 提前占位保护，防止后续剥离 <T>/<div> 等尖括号内容
+  text = text.replace(
+    /<pre[^>]*><code(?: class="language-([^"]*)")?[^>]*>([\s\S]*?)<\/code><\/pre>/gi,
+    (_match, lang, code) => {
+      const language = lang || "";
+      const cleanCode = unescapeHtml(code.replace(/<br\s*\/?>/gi, "\n"));
+      return stashBlock(`\`\`\`${language}\n${cleanCode.trim()}\n\`\`\``);
+    },
+  );
+
+  // 4. 表格转换 <table>...</table> -> Markdown 表格
   text = text.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (_match, tableContent: string) => {
     // 提取表头
     const thMatches = [...tableContent.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)];
@@ -1019,20 +1092,13 @@ export function htmlToMarkdown(html: string): string {
       mdTable += "| " + row.join(" | ") + " |\n";
     }
 
-    return `\n\n${mdTable}\n\n`;
-  });
-
-  // 4. 代码块 <pre><code class="language-xyz">...</code></pre>
-  text = text.replace(/<pre[^>]*><code(?: class="language-([^"]*)")?[^>]*>([\s\S]*?)<\/code><\/pre>/gi, (_match, lang, code) => {
-    const language = lang || "";
-    const cleanCode = unescapeHtml(code.replace(/<br\s*\/?>/gi, "\n"));
-    return `\n\n\`\`\`${language}\n${cleanCode.trim()}\n\`\`\`\n\n`;
+    return stashBlock(mdTable.trimEnd());
   });
 
   // 5. 各级标题 <h1 id="...">...</h1>
   text = text.replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_match, level, content) => {
     const hashes = "#".repeat(Number(level));
-    return `\n\n${hashes} ${cleanInlineHtml(content).trim()}\n\n`;
+    return stashBlock(`${hashes} ${cleanInlineHtml(content).trim()}`);
   });
 
   // 6. 引用块 <blockquote>...</blockquote>
@@ -1042,36 +1108,39 @@ export function htmlToMarkdown(html: string): string {
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
-    return `\n\n` + lines.map((l) => `> ${l}`).join("\n") + `\n\n`;
+    return stashBlock(lines.map((l) => `> ${l}`).join("\n"));
   });
 
   // 7. 无序列表 <ul><li>...</li></ul>
   text = text.replace(/<ul[^>]*>([\s\S]*?)<\/ul>/gi, (_match, content) => {
     const liMatches = [...content.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)];
     const items = liMatches.map((m) => `- ${cleanInlineHtml(m[1]).trim()}`);
-    return `\n\n` + items.join("\n") + `\n\n`;
+    return stashBlock(items.join("\n"));
   });
 
   // 8. 有序列表 <ol><li>...</li></ol>
   text = text.replace(/<ol[^>]*>([\s\S]*?)<\/ol>/gi, (_match, content) => {
     const liMatches = [...content.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)];
     const items = liMatches.map((m, idx) => `${idx + 1}. ${cleanInlineHtml(m[1]).trim()}`);
-    return `\n\n` + items.join("\n") + `\n\n`;
+    return stashBlock(items.join("\n"));
   });
 
   // 9. 段落与通用容器标签
   text = text.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_match, content) => {
-    return `\n\n${cleanInlineHtml(content).trim()}\n\n`;
+    return stashBlock(cleanInlineHtml(content).trim());
   });
   text = text.replace(/<div[^>]*>([\s\S]*?)<\/div>/gi, (_match, content) => {
-    return `\n\n${cleanInlineHtml(content).trim()}\n\n`;
+    return stashBlock(cleanInlineHtml(content).trim());
   });
 
   // 10. 分割线
-  text = text.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
+  text = text.replace(/<hr\s*\/?>/gi, () => stashBlock("---"));
 
-  // 11. 处理剩余的内联元素并转义还原
+  // 11. 仅对块外残留裸文本执行一次内联清洗（已转块在 protectedBlocks 中免疫二次反转义与尖括号剥离）
   text = cleanInlineHtml(text);
+
+  // 11b. 还原全部受保护的已转换块（函数式替换避免 $ 特殊模式）
+  text = text.replace(/\uFFF0FENCE(\d+)\uFFF0/g, (_match, idx) => protectedBlocks[Number(idx)] || "");
 
   // 12. 整理空行与首尾空白
   text = text
@@ -1093,9 +1162,12 @@ function cleanInlineHtml(html: string): string {
   // 换行标签替换为换行符
   str = str.replace(/<br\s*\/?>/gi, "\n");
 
-  // 行内代码 <code>...</code>
+  // 行内代码 <code>...</code> 占位保护，防止其中的 <T> 被 <[^>]+> 清除
+  const inlineCodes: string[] = [];
   str = str.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, (_match, code) => {
-    return `\`${unescapeHtml(code)}\``;
+    const idx = inlineCodes.length;
+    inlineCodes.push(`\`${unescapeHtml(code)}\``);
+    return `\uFFF0ICODE${idx}\uFFF0`;
   });
 
   // 粗体 <strong> / <b>
@@ -1112,6 +1184,9 @@ function cleanInlineHtml(html: string): string {
 
   // 还原 HTML 转义实体
   str = unescapeHtml(str);
+
+  // 还原行内代码
+  str = str.replace(/\uFFF0ICODE(\d+)\uFFF0/g, (_match, idx) => inlineCodes[Number(idx)] || "");
 
   return str;
 }

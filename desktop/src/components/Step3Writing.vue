@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   countContentChars,
   extractOutlineHeadings,
@@ -327,30 +327,38 @@ watch(
   },
 );
 
-// 富文本就地输入处理：提取 HTML 转换为 Markdown 立即更新响应式状态并防抖落盘
+// 富文本就地输入处理：冻结触发时的项目与章节号，防止 300ms 内切章写错目标
 function onEditorInput(e: Event) {
   const target = e.target as HTMLElement;
   const html = target.innerHTML;
   const md = htmlToMarkdown(html);
+  const targetSeq = currentChapter.value?.seq ?? projectStore.selectedChapterSeq;
+  const targetProject = projectStore.currentProject?.name;
+  if (!targetSeq) return;
 
   // 1. 实时更新响应式 store，字数统计与状态 0ms 实时跳动
-  if (projectStore.selectedChapterSeq) {
-    projectStore.chapters = {
-      ...projectStore.chapters,
-      [projectStore.selectedChapterSeq]: md,
-    };
-  }
+  projectStore.chapters = {
+    ...projectStore.chapters,
+    [targetSeq]: md,
+  };
 
-  // 2. 300ms 防抖持久化落盘
+  // 2. 300ms 防抖持久化落盘（使用 immediate=true 避免叠加 store 内部第二重 300ms 防抖）
   if (saveDebounceTimer) {
     clearTimeout(saveDebounceTimer);
   }
   saveDebounceTimer = setTimeout(() => {
-    if (engine.baseUrl && projectStore.selectedChapterSeq) {
-      projectStore.saveChapter(engine.baseUrl, projectStore.selectedChapterSeq, md);
+    if (engine.baseUrl && projectStore.currentProject?.name === targetProject) {
+      projectStore.saveChapter(engine.baseUrl, targetSeq, md, true).catch(() => {});
     }
   }, 300);
 }
+
+onUnmounted(() => {
+  if (saveDebounceTimer) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+});
 
 // 点击左侧子标题平滑定位跳转与高亮呼吸
 async function handleSubHeadingClick(seq: number, headingId: string, event: MouseEvent) {
@@ -439,15 +447,26 @@ async function handleClearChapter(seq: number, event?: MouseEvent) {
   if (event) {
     event.stopPropagation();
   }
-  await projectStore.deleteChapter(engine.baseUrl, seq);
-  syncEditorContent();
-  showMsg(`已清空第 ${seq} 章内容`);
+  if (!confirm(`确认清空第 ${seq} 章的全部正文内容？此操作不可撤销。`)) {
+    return;
+  }
+  try {
+    await projectStore.deleteChapter(engine.baseUrl, seq);
+    syncEditorContent();
+    showMsg(`已清空第 ${seq} 章内容`);
+  } catch (err) {
+    showMsg(`清空第 ${seq} 章失败: ${(err as Error).message}`, "error");
+  }
 }
 
-function copyCurrentChapterMarkdown() {
+async function copyCurrentChapterMarkdown() {
   if (navigator.clipboard) {
-    navigator.clipboard.writeText(currentChapterText.value);
-    showMsg(`已复制第 ${projectStore.selectedChapterSeq} 章 Markdown 源码至剪贴板！`);
+    try {
+      await navigator.clipboard.writeText(currentChapterText.value);
+      showMsg(`已复制第 ${projectStore.selectedChapterSeq} 章 Markdown 源码至剪贴板！`);
+    } catch {
+      showMsg("复制到剪贴板失败，请手动选中复制", "error");
+    }
   }
 }
 

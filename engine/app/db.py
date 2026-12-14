@@ -19,18 +19,29 @@ def utcnow() -> datetime:
 
 @event.listens_for(Engine, "connect")
 def set_sqlite_pragma(dbapi_connection, connection_record):
-    """为 SQLite 连接开启外键级联与约束检查。"""
+    """为 SQLite 连接开启外键级联、busy_timeout 与文件库 WAL 并发优化。"""
     if isinstance(dbapi_connection, sqlite3.Connection):
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON;")
-        cursor.close()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.execute("PRAGMA busy_timeout=5000;")
+            # 仅对落盘数据库开启 WAL（内存库与只读场景自动忽略）
+            row = cursor.execute("PRAGMA database_list;").fetchone()
+            if row and len(row) >= 3 and row[2]:
+                try:
+                    cursor.execute("PRAGMA journal_mode=WAL;")
+                    cursor.execute("PRAGMA synchronous=NORMAL;")
+                except sqlite3.OperationalError:
+                    pass
+        finally:
+            cursor.close()
 
 
 def make_engine(url: str):
-    """按给定 URL 创建引擎；SQLite 追加线程/内存库所需连接参数。"""
+    """按给定 URL 创建引擎；SQLite 追加线程/超时/内存库所需连接参数。"""
     kwargs = {}
     if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
         if url in ("sqlite://", "sqlite:///:memory:"):
             kwargs["poolclass"] = StaticPool
     return create_engine(url, **kwargs)

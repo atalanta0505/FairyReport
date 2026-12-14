@@ -82,17 +82,29 @@ def _write_vector_db(vector_dir: Path, chunks: list[dict], embedder) -> None:
         texts = [c["text"] for c in chunks]
         embeddings = embedder.encode(texts)
         ids = [f"{c['source_id']}_{c['index']}" for c in chunks]
+        embed_mode = getattr(embedder, "embed_mode", "fastembed")
         metadatas = [
             {
                 "source": c.get("source", ""),
                 "source_id": c.get("source_id", ""),
                 "doc_id": c.get("doc_id", -1),
                 "index": c.get("index", i),
+                "embed_mode": str(embed_mode),
             }
             for i, c in enumerate(chunks)
         ]
         col.upsert(embeddings=embeddings, documents=texts, metadatas=metadatas, ids=ids)
-    # 释放 client 以便后续打包（chroma sqlite 文件锁）
+    # 显式关闭 client 与底层系统以释放 Windows ChromaDB 文件锁
+    try:
+        if hasattr(client, "close"):
+            client.close()
+    except Exception:
+        pass
+    try:
+        if hasattr(client, "_system") and client._system is not None:
+            client._system.stop()
+    except Exception:
+        pass
     try:
         del col
     except Exception:
@@ -113,11 +125,23 @@ def _add_dir_to_zip(zf, src_dir: Path, arcname_prefix: str) -> None:
             zf.write(full, rel.replace(os.sep, "/"))
 
 
-def _content_version(chunks: list[dict], template_names: list[str]) -> str:
-    """基于内容的确定性版本号（同内容→同版本，支撑幂等）。"""
+def _content_version(chunks: list[dict], template_files: list[Path] | list[str]) -> str:
+    """基于语料与模板真实内容的确定性版本号（模板内容变更必产出新版本）。"""
     chunk_texts = sorted(c["text"] for c in chunks)
+    tpl_fingerprints: list[dict[str, str]] = []
+    for item in template_files:
+        if isinstance(item, Path) and item.is_file():
+            tpl_fingerprints.append(
+                {
+                    "name": item.name,
+                    "sha256": hashlib.sha256(item.read_bytes()).hexdigest(),
+                }
+            )
+        else:
+            tpl_fingerprints.append({"name": str(item), "sha256": ""})
+    tpl_fingerprints.sort(key=lambda x: x["name"])
     payload = json.dumps(
-        {"chunks": chunk_texts, "templates": sorted(template_names)},
+        {"chunks": chunk_texts, "templates": tpl_fingerprints},
         ensure_ascii=False,
         sort_keys=True,
     )
@@ -156,13 +180,15 @@ def build_pack(out_dir: str, source: str = None, stub: bool = False) -> dict:
             shutil.copy2(t, templates_dir / t.name)
 
         # 5. manifest（sha256 暂为占位，zip 成形后填独立 manifest）
-        version = _content_version(chunks, template_names)
+        version = _content_version(chunks, templates)
         manifest = {
             "version": version,
             "sha256": "",  # 占位；权威值写入独立 manifest.json
             "built_at": _utcnow_iso(),
             "chunk_count": len(chunks),
             "templates": template_names,
+            "embed_mode": getattr(embedder, "embed_mode", "fastembed"),
+            "embed_model": getattr(embedder, "_model_name", "stub" if stub else "default"),
         }
 
         # 6. 打 zip（manifest.json + templates/ + vector_db/）

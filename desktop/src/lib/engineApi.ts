@@ -130,6 +130,27 @@ function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, "")}${path}`;
 }
 
+function extractApiErrorDetail(payload: any, fallback: string): string {
+  if (!payload || typeof payload !== "object") return fallback;
+  const raw = payload.detail ?? payload.message;
+  if (typeof raw === "string" && raw.trim()) return raw;
+  if (Array.isArray(raw) && raw.length > 0) {
+    const parts = raw
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const loc = Array.isArray(item.loc) ? item.loc.join(".") : "";
+          const msg = item.msg || item.message || JSON.stringify(item);
+          return loc ? `${loc}: ${msg}` : String(msg);
+        }
+        return String(item);
+      })
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join("; ");
+  }
+  return fallback;
+}
+
 async function request<T>(
   baseUrl: string,
   path: string,
@@ -152,7 +173,7 @@ async function request<T>(
     let msg = `引擎错误 ${resp.status}`;
     try {
       const j = await resp.json();
-      msg = j.detail || j.message || msg;
+      msg = extractApiErrorDetail(j, msg);
     } catch {
       /* 非 JSON 响应 */
     }
@@ -445,7 +466,7 @@ async function consumeSseEndpoint(
     let detail = handlers.errorPrefix ? `HTTP ${resp.status}` : `引擎错误 ${resp.status}`;
     try {
       const j = await resp.json();
-      detail = j.detail || j.message || detail;
+      detail = extractApiErrorDetail(j, detail);
     } catch {
       /* ignore non-JSON error body */
     }
@@ -509,42 +530,55 @@ async function consumeSseEndpoint(
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
-      let eventEndIndex: number;
-      while ((eventEndIndex = buffer.indexOf("\n\n")) !== -1) {
-        const rawEvent = buffer.slice(0, eventEndIndex);
-        buffer = buffer.slice(eventEndIndex + 2);
-        if (!rawEvent.trim()) continue;
+        let eventEndIndex: number;
+        while ((eventEndIndex = buffer.indexOf("\n\n")) !== -1) {
+          const rawEvent = buffer.slice(0, eventEndIndex);
+          buffer = buffer.slice(eventEndIndex + 2);
+          if (!rawEvent.trim()) continue;
 
-        for (const line of rawEvent.split("\n")) {
-          if (line.startsWith("data:")) {
-            const content = line.slice(5).replace(/^\s/, "");
-            if (dispatchPayload(content)) return;
-          } else if (
-            handlers.allowRawMultilineContinuation &&
-            !line.startsWith(":") &&
-            line.length > 0
-          ) {
-            handlers.onChunk?.("\n" + line);
+          for (const line of rawEvent.split("\n")) {
+            if (line.startsWith("data:")) {
+              const content = line.slice(5).replace(/^\s/, "");
+              if (dispatchPayload(content)) return;
+            } else if (
+              handlers.allowRawMultilineContinuation &&
+              !line.startsWith(":") &&
+              line.length > 0
+            ) {
+              handlers.onChunk?.("\n" + line);
+            }
           }
         }
       }
-    }
 
-    if (buffer.trim()) {
-      for (const line of buffer.trim().split("\n")) {
-        if (line.startsWith("data:")) {
-          const content = line.slice(5).replace(/^\s/, "");
-          if (dispatchPayload(content)) return;
+      if (buffer.trim()) {
+        for (const line of buffer.trim().split("\n")) {
+          if (line.startsWith("data:")) {
+            const content = line.slice(5).replace(/^\s/, "");
+            if (dispatchPayload(content)) return;
+          }
         }
+      }
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        /* ignore */
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        /* ignore */
       }
     }
   } else if (typeof resp.text === "function") {
-    const fullText = await resp.text();
+    const fullText = (await resp.text()).replace(/\r\n/g, "\n");
     let hasSseData = false;
     for (const block of fullText.split("\n\n")) {
       const trimmed = block.trim();
@@ -591,7 +625,9 @@ export function streamChapterWriting(
   const controller = new AbortController();
   const { signal } = controller;
   let doneCalled = false;
+  let sawTerminal = false;
   const notifyDone = () => {
+    sawTerminal = true;
     if (!doneCalled) {
       doneCalled = true;
       onDone();
@@ -614,9 +650,18 @@ export function streamChapterWriting(
             onChunk(chunk);
           },
           onDoneSignal: notifyDone,
+          onDoneObject: (parsed) => {
+            if (typeof parsed.text === "string" && parsed.text.length > 0 && !doneCalled) {
+              // 兼容服务端在 done 事件下发标准化终态正文
+              onProgress?.({ type: "chunk", chunk: "" });
+            }
+            notifyDone();
+          },
         },
       );
-      notifyDone();
+      if (!sawTerminal) {
+        throw new EngineApiError(502, "写作流意外中断（未收到完成信号），已保护既有正文不被残缺内容覆盖");
+      }
     } catch (err) {
       if (!signal.aborted) {
         onError(err as Error);
@@ -716,16 +761,18 @@ export type ReviseStreamProgress =
   | { type: "chunk"; chunk: string }
   | { type: "done"; revised_text: string };
 
-/** 流式全维专家审阅章节（SSE 透传，支持阶段/思考/诊断事件回调与 Promise 结果返回） */
+/** 流式全维专家审阅章节（SSE 透传，支持取消信号与阶段/思考/诊断事件回调；未收到结构化结果时失败闭环） */
 export async function streamChapterReview(
   baseUrl: string,
   req: ReviewChapterRequest,
   onProgress?: (event: ReviewProgressEvent) => void,
+  signal?: AbortSignal,
 ): Promise<{ raw: string; review: ExpertReviewResult }> {
   let finalReview: ExpertReviewResult | null = null;
   let rawBuffer = "";
 
   await consumeSseEndpoint(baseUrl, "/writing/review_stream", req, {
+    signal,
     onStage: (stage, message) => onProgress?.({ type: "stage", stage, message }),
     onThought: (chunk) => onProgress?.({ type: "thought", chunk }),
     onChunk: (chunk) => {
@@ -749,31 +796,28 @@ export async function streamChapterReview(
   });
 
   if (!finalReview) {
-    finalReview = {
-      status: "通过",
-      score: 85,
-      summary: rawBuffer ? "审阅已完成" : "未能获取审阅结果",
-      issues: [],
-      numerical_checks: [],
-      data_gap_checklist: [],
-      suggestions: "",
-      raw: rawBuffer,
-    };
+    throw new EngineApiError(
+      502,
+      rawBuffer ? "专家审阅流中断，未能解析出结构化诊断结论" : "专家审阅未返回有效结果，请重试",
+    );
   }
 
   return { raw: rawBuffer, review: finalReview };
 }
 
-/** 针对章节执行流式 AI 定向修改与润色（SSE 流式透传思考推演过程） */
+/** 针对章节执行流式 AI 定向修改与润色（支持取消信号；拒绝空修订或异常断流覆盖正文） */
 export async function reviseChapterStream(
   baseUrl: string,
   req: ReviseChapterRequest,
   onProgress?: (progress: ReviseStreamProgress) => void,
+  signal?: AbortSignal,
 ): Promise<{ revised_text: string }> {
   let finalRevisedText = "";
   let rawBuffer = "";
+  let sawTerminal = false;
 
   await consumeSseEndpoint(baseUrl, "/writing/revise_stream", req, {
+    signal,
     headers: { Accept: "text/event-stream" },
     errorPrefix: "AI智能修订失败",
     wrapStreamErrorAsApiError: true,
@@ -784,19 +828,33 @@ export async function reviseChapterStream(
       rawBuffer += chunk;
       onProgress?.({ type: "chunk", chunk });
     },
+    onDoneSignal: () => {
+      sawTerminal = true;
+    },
     onDoneObject: (parsed) => {
+      sawTerminal = true;
       finalRevisedText = parsed.revised_text || rawBuffer;
       onProgress?.({ type: "done", revised_text: finalRevisedText });
     },
     onDirectJsonFallback: (directObj) => {
-      if (directObj.revised_text) finalRevisedText = directObj.revised_text;
+      if (directObj.revised_text) {
+        sawTerminal = true;
+        finalRevisedText = directObj.revised_text;
+      }
     },
     onPlainFallbackText: (fullText) => {
-      if (!finalRevisedText) finalRevisedText = rawBuffer || fullText;
+      if (!finalRevisedText && fullText.trim()) {
+        sawTerminal = true;
+        finalRevisedText = rawBuffer || fullText;
+      }
     },
   });
 
-  return { revised_text: finalRevisedText || rawBuffer };
+  const revised = (finalRevisedText || rawBuffer).trim();
+  if (!sawTerminal || !revised) {
+    throw new EngineApiError(502, "AI 修订流意外中断或返回空内容，已保留原章节正文");
+  }
+  return { revised_text: revised };
 }
 
 /** 针对局部段落执行外科手术式精准修订（毫秒级响应，零副作用） */
@@ -810,16 +868,19 @@ export async function reviseParagraph(
   });
 }
 
-/** 流式单段落精准重构（SSE 透传阶段、实时思考流与重构内容） */
+/** 流式单段落精准重构（支持取消信号；拒绝空段落返回） */
 export async function streamParagraphRevision(
   baseUrl: string,
   req: ReviseParagraphRequest,
   onProgress?: (event: ReviseStreamProgress) => void,
+  signal?: AbortSignal,
 ): Promise<{ revised_paragraph: string }> {
   let finalRevisedParagraph = "";
   let rawBuffer = "";
+  let sawTerminal = false;
 
   await consumeSseEndpoint(baseUrl, "/writing/revise_paragraph_stream", req, {
+    signal,
     wrapStreamErrorAsApiError: true,
     defaultStreamErrorMsg: "段落精准修订服务异常",
     ignorePlainTextFallback: true,
@@ -829,16 +890,27 @@ export async function streamParagraphRevision(
       rawBuffer += chunk;
       onProgress?.({ type: "chunk", chunk });
     },
+    onDoneSignal: () => {
+      sawTerminal = true;
+    },
     onDoneObject: (parsed) => {
+      sawTerminal = true;
       finalRevisedParagraph = parsed.revised_paragraph || rawBuffer;
       onProgress?.({ type: "done", revised_text: finalRevisedParagraph });
     },
     onDirectJsonFallback: (directObj) => {
-      if (directObj.revised_paragraph) finalRevisedParagraph = directObj.revised_paragraph;
+      if (directObj.revised_paragraph) {
+        sawTerminal = true;
+        finalRevisedParagraph = directObj.revised_paragraph;
+      }
     },
   });
 
-  return { revised_paragraph: finalRevisedParagraph || rawBuffer };
+  const revised = (finalRevisedParagraph || rawBuffer).trim();
+  if (!sawTerminal || !revised) {
+    throw new EngineApiError(502, "段落修订流意外中断或返回空内容");
+  }
+  return { revised_paragraph: revised };
 }
 
 /** 获取项目持久化专家审阅诊断数据 */

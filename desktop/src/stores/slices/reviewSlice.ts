@@ -61,6 +61,11 @@ function locateTargetParagraph(originalText: string, issue: engineApi.ReviewIssu
       return p;
     }
   }
+  for (const p of paragraphs) {
+    if (p.trim().length > 0 && !p.trim().startsWith("#")) {
+      return p;
+    }
+  }
   return "";
 }
 
@@ -160,27 +165,28 @@ export function createReviewSlice(
     baseUrl?: string,
     seq?: number,
     reviewResult?: engineApi.ExpertReviewResult,
+    projectName?: string,
   ): Promise<void> {
     const targetUrl = baseUrl || lastBaseUrl.value;
     if (targetUrl) lastBaseUrl.value = targetUrl;
-    const targetName = currentProject.value?.name;
+    const targetName = projectName || currentProject.value?.name;
     const targetSeq = seq !== undefined ? seq : selectedChapterSeq.value;
     if (!targetSeq) return;
 
-    if (reviewResult) {
+    if (reviewResult && (!targetName || currentProject.value?.name === targetName)) {
       chapterReviews.value[targetSeq] = reviewResult;
     }
-    const currentResult = chapterReviews.value[targetSeq];
+    const currentResult = reviewResult || chapterReviews.value[targetSeq];
     if (!currentResult) return;
 
-    if (targetName) {
+    if (targetName && currentProject.value?.name === targetName) {
       saveReviewsToLocal(targetName, chapterReviews.value);
     }
     if (targetUrl && targetName) {
       try {
         await engineApi.saveProjectReview(targetUrl, targetName, targetSeq, currentResult);
-      } catch {
-        /* non-fatal */
+      } catch (e) {
+        error.value = `第 ${targetSeq} 章审阅记录同步失败：${(e as Error).message}`;
       }
     }
   }
@@ -268,11 +274,13 @@ export function createReviewSlice(
       };
       ensureReviewIssueIds(seq, reviewRes, true);
 
-      chapterReviews.value[seq] = reviewRes;
-      if (targetName) {
-        saveReviewsToLocal(targetName, chapterReviews.value);
+      if (!targetName || currentProject.value?.name === targetName) {
+        chapterReviews.value[seq] = reviewRes;
+        if (targetName) {
+          saveReviewsToLocal(targetName, chapterReviews.value);
+        }
       }
-      await saveReview(baseUrl, seq, reviewRes);
+      await saveReview(baseUrl, seq, reviewRes, targetName);
       return reviewRes;
     } catch (e) {
       error.value = (e as Error).message;
@@ -331,7 +339,17 @@ export function createReviewSlice(
               }
             },
           );
-        } catch {
+        } catch (streamErr) {
+          // 鉴权/计费/限流/主动取消错误直接透传，避免盲目二次调用导致双重计费
+          if (
+            streamErr instanceof engineApi.EngineApiError &&
+            [400, 401, 402, 403, 404, 422, 429].includes(streamErr.status)
+          ) {
+            throw streamErr;
+          }
+          if ((streamErr as Error)?.name === "AbortError") {
+            throw streamErr;
+          }
           res = await engineApi.reviseParagraph(targetUrl, {
             paragraph_text: targetParagraph,
             instruction,
@@ -340,9 +358,12 @@ export function createReviewSlice(
             report_type: reportType.value,
           });
         }
-        if (res && res.revised_paragraph) {
-          newChapterText = originalText.replace(targetParagraph, res.revised_paragraph);
+        if (!res || !res.revised_paragraph || !res.revised_paragraph.trim()) {
+          throw new Error("段落修订未返回有效内容，已保留原文与问题记录");
         }
+        newChapterText = originalText.replace(targetParagraph, () => res.revised_paragraph);
+      } else {
+        throw new Error("未能在正文中定位到待修订段落，请使用整章修订或手动修改");
       }
 
       chapters.value = { ...chapters.value, [seq]: newChapterText };
@@ -465,10 +486,14 @@ export function createReviewSlice(
         },
       );
 
-      chapters.value[seq] = res.revised_text;
-      await saveChapter(targetUrl, seq, res.revised_text, true);
+      const revised = (res?.revised_text || "").trim();
+      if (!revised) {
+        throw new Error("AI 修订返回空内容，已保护原章节正文不被覆盖");
+      }
+      chapters.value[seq] = revised;
+      await saveChapter(targetUrl, seq, revised, true);
       await clearChapterIssues(targetUrl, seq);
-      return res.revised_text;
+      return revised;
     } catch (e) {
       error.value = (e as Error).message;
       throw e;

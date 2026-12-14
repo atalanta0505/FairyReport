@@ -128,6 +128,8 @@ export const useProjectStore = defineStore("project", () => {
   const writingSlice = createWritingSlice(state);
   const reviewSlice = createReviewSlice(state, writingSlice.saveChapter);
 
+  let hydrateSeq = 0;
+
   function resetActiveProjectData() {
     materials.value = [];
     outlineMd.value = "";
@@ -137,16 +139,22 @@ export const useProjectStore = defineStore("project", () => {
     chapters.value = {};
     chapterStatuses.value = {};
     chapterReviews.value = {};
+    chapterSnapshots.value = {};
     fullBookReview.value = null;
   }
 
   async function hydrateActiveProject(baseUrl: string, project: ProjectOut) {
+    const token = ++hydrateSeq;
     currentProject.value = project;
     setStoredProjectName(project.name);
     await materialsSlice.loadMaterials(baseUrl, project.name);
+    if (token !== hydrateSeq || currentProject.value?.name !== project.name) return;
     await outlineSlice.loadOutline(baseUrl, project.name);
+    if (token !== hydrateSeq || currentProject.value?.name !== project.name) return;
     await writingSlice.loadChapters(baseUrl, project.name);
+    if (token !== hydrateSeq || currentProject.value?.name !== project.name) return;
     await reviewSlice.loadReviews(baseUrl, project.name);
+    if (token !== hydrateSeq || currentProject.value?.name !== project.name) return;
     await reviewSlice.loadFullBookReview(baseUrl, project.name);
   }
 
@@ -201,9 +209,9 @@ export const useProjectStore = defineStore("project", () => {
     lastBaseUrl.value = baseUrl;
     error.value = null;
     try {
-      clearProjectLocalStorage(name);
-      resetActiveProjectData();
       const created = await engineApi.createProject(baseUrl, name);
+      clearProjectLocalStorage(created.name);
+      resetActiveProjectData();
       await loadProjects(baseUrl);
       await selectProject(baseUrl, created.name);
       return created;
@@ -218,6 +226,10 @@ export const useProjectStore = defineStore("project", () => {
     lastBaseUrl.value = baseUrl;
     error.value = null;
     try {
+      if (currentProject.value?.name === name) {
+        writingSlice.stopWriting();
+        reviewSlice.stopBatchReview();
+      }
       await engineApi.deleteProject(baseUrl, name);
       clearProjectLocalStorage(name);
       if (currentProject.value?.name === name) {

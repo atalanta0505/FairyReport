@@ -7,6 +7,11 @@
 - 上游 5xx/超时 → 502/504；key 不落盘（仅请求内持有）
 """
 import json
+import logging
+import os
+import shutil
+import tempfile
+import threading
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Path as ApiPath
@@ -14,6 +19,37 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import settings, validate_project_name
+
+_logger = logging.getLogger(__name__)
+_PROJECT_LOCKS_GUARD = threading.Lock()
+_PROJECT_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _project_lock(name: str) -> threading.RLock:
+    key = (name or "").strip().lower()
+    with _PROJECT_LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PROJECT_LOCKS[key] = lock
+        return lock
+
+
+def _atomic_write_text(path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 from . import templates_loader as tmpl
 from .llm_client import LLMClient, LLMError
 from .outline import DYNAMIC_OPINION_REPORT_TYPES, OutlineGenerator, _extract_chapter_titles
@@ -192,25 +228,37 @@ def _safe_project_dir(name: str):
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
-def _load_project_json(name: str, filename: str, model_cls):
+def _load_project_json(name: str, filename: str, model_cls, *, fail_on_corrupt: bool = False):
     p = _safe_project_dir(name) / filename
-    if p.exists():
-        try:
-            with open(p, "r", encoding="utf-8") as f:
-                return model_cls(**json.load(f))
-        except Exception:
-            pass
-    return model_cls()
+    with _project_lock(name):
+        if p.exists():
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    return model_cls(**json.load(f))
+            except Exception as e:
+                _logger.error("读取项目数据文件 %s 损坏: %s", p, e)
+                if fail_on_corrupt:
+                    ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+                    backup = p.with_name(f"{p.name}.corrupt.{ts}")
+                    try:
+                        shutil.copy2(p, backup)
+                    except OSError:
+                        pass
+                    raise HTTPException(
+                        status_code=500,
+                        detail=f"项目数据文件 {filename} 已损坏，已自动备份为 {backup.name} 并阻止覆盖写入",
+                    ) from e
+        return model_cls()
 
 
 def _save_project_json(name: str, filename: str, data):
     pdir = _safe_project_dir(name)
-    pdir.mkdir(parents=True, exist_ok=True)
-    if not getattr(data, "updated_at", ""):
+    with _project_lock(name):
+        pdir.mkdir(parents=True, exist_ok=True)
         data.updated_at = datetime.now(timezone.utc).isoformat()
-    with open(pdir / filename, "w", encoding="utf-8") as f:
-        json.dump(data.model_dump(), f, ensure_ascii=False, indent=2)
-    return data
+        payload = json.dumps(data.model_dump(), ensure_ascii=False, indent=2)
+        _atomic_write_text(pdir / filename, payload)
+        return data
 
 
 def _read_outline_file(name: str) -> OutlineData:
@@ -263,52 +311,51 @@ def get_project_chapters(name: str):
 
 @router.post("/projects/{name}/chapters/{seq}", response_model=ChaptersData)
 def save_project_chapter(name: str, req: ChapterSaveRequest, seq: int = ApiPath(..., ge=1)):
-    """保存单章 markdown 内容到 chapters.json 并落盘 chapters/chapter_{seq}.md。"""
+    """保存单章 markdown 内容到 chapters.json 并原子落盘 chapters/chapter_{seq}.md。"""
     pdir = _safe_project_dir(name)
-    skeleton = ""
-    try:
-        outline_data = _read_outline_file(name)
-        if outline_data.outline_md:
-            skeleton = _extract_chapter_skeleton(outline_data.outline_md, seq)
-    except Exception:
-        pass
+    with _project_lock(name):
+        skeleton = ""
+        try:
+            outline_data = _read_outline_file(name)
+            if outline_data.outline_md:
+                skeleton = _extract_chapter_skeleton(outline_data.outline_md, seq)
+        except Exception:
+            pass
 
-    cleaned_text = normalize_chapter_markdown(req.text, skeleton=skeleton)
-    data = _read_chapters_file(name)
-    data.chapters[str(seq)] = cleaned_text
-    data.updated_at = datetime.now(timezone.utc).isoformat()
-    _write_chapters_file(name, data)
+        cleaned_text = normalize_chapter_markdown(req.text, skeleton=skeleton)
+        data = _load_project_json(name, "chapters.json", ChaptersData, fail_on_corrupt=True)
+        data.chapters[str(seq)] = cleaned_text
+        _write_chapters_file(name, data)
 
-    ch_dir = pdir / "chapters"
-    ch_dir.mkdir(parents=True, exist_ok=True)
-    md_file = ch_dir / f"chapter_{seq}.md"
-    try:
-        with open(md_file, "w", encoding="utf-8") as f:
-            f.write(cleaned_text)
-    except Exception:
-        pass
+        ch_dir = pdir / "chapters"
+        ch_dir.mkdir(parents=True, exist_ok=True)
+        md_file = ch_dir / f"chapter_{seq}.md"
+        try:
+            _atomic_write_text(md_file, cleaned_text)
+        except OSError as e:
+            _logger.warning("写入单章 Markdown 文件失败 %s: %s", md_file, e)
 
-    return data
+        return data
 
 
 @router.delete("/projects/{name}/chapters/{seq}")
 def delete_project_chapter(name: str, seq: int = ApiPath(..., ge=1)):
     """从 chapters.json 中移除单章并删除对应 markdown 文件。"""
     pdir = _safe_project_dir(name)
-    data = _read_chapters_file(name)
-    if str(seq) in data.chapters:
-        del data.chapters[str(seq)]
-        data.updated_at = datetime.now(timezone.utc).isoformat()
-        _write_chapters_file(name, data)
+    with _project_lock(name):
+        data = _load_project_json(name, "chapters.json", ChaptersData, fail_on_corrupt=True)
+        if str(seq) in data.chapters:
+            del data.chapters[str(seq)]
+            _write_chapters_file(name, data)
 
-    md_file = pdir / "chapters" / f"chapter_{seq}.md"
-    if md_file.exists():
-        try:
-            md_file.unlink()
-        except Exception:
-            pass
+        md_file = pdir / "chapters" / f"chapter_{seq}.md"
+        if md_file.exists():
+            try:
+                md_file.unlink()
+            except OSError as e:
+                _logger.warning("删除单章 Markdown 文件失败 %s: %s", md_file, e)
 
-    return {"ok": True, "seq": seq}
+        return {"ok": True, "seq": seq}
 
 
 # ── 专家审阅持久化辅助与端点 ──
@@ -329,22 +376,22 @@ def get_project_reviews(name: str):
 @router.post("/projects/{name}/reviews/{seq}", response_model=ReviewsData)
 def save_project_review(name: str, req: ReviewSaveRequest, seq: int = ApiPath(..., ge=1)):
     """保存项目单章专家审阅诊断结果到 reviews.json。"""
-    data = _read_reviews_file(name)
-    data.reviews[str(seq)] = req.review
-    data.updated_at = datetime.now(timezone.utc).isoformat()
-    _write_reviews_file(name, data)
-    return data
+    with _project_lock(name):
+        data = _load_project_json(name, "reviews.json", ReviewsData, fail_on_corrupt=True)
+        data.reviews[str(seq)] = req.review
+        _write_reviews_file(name, data)
+        return data
 
 
 @router.delete("/projects/{name}/reviews/{seq}")
 def delete_project_review(name: str, seq: int = ApiPath(..., ge=1)):
     """删除单章审阅记录。"""
-    data = _read_reviews_file(name)
-    if str(seq) in data.reviews:
-        del data.reviews[str(seq)]
-        data.updated_at = datetime.now(timezone.utc).isoformat()
-        _write_reviews_file(name, data)
-    return {"ok": True, "seq": seq}
+    with _project_lock(name):
+        data = _load_project_json(name, "reviews.json", ReviewsData, fail_on_corrupt=True)
+        if str(seq) in data.reviews:
+            del data.reviews[str(seq)]
+            _write_reviews_file(name, data)
+        return {"ok": True, "seq": seq}
 
 
 # ── 全书一体化审阅总档案持久化 ──

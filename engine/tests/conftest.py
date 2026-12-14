@@ -44,7 +44,7 @@ def client(tmp_path):
     db.Base.metadata.create_all(bind=db.engine)
 
     # 清向量库缓存 + 释放上一用例可能的 sqlite 锁
-    ProjectVectorStore._cache.clear()
+    ProjectVectorStore.close_all()
     GenericStore.close()
     set_llm_transport(None)
     gc.collect()
@@ -53,7 +53,7 @@ def client(tmp_path):
         yield c
 
     # 用例后再次清理缓存
-    ProjectVectorStore._cache.clear()
+    ProjectVectorStore.close_all()
     GenericStore.close()
     set_llm_transport(None)
     gc.collect()

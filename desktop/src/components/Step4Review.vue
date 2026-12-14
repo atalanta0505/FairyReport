@@ -301,6 +301,8 @@ function getUnwrittenPlaceholderHtml(seq: number, title: string): string {
 }
 
 // ── 同步排版正文到单章 contenteditable DOM ──
+let isInternalEditing = false;
+
 function syncEditorContent() {
   if (!editorCanvasRef.value || !currentChapter.value) return;
   const seq = currentChapter.value.seq;
@@ -317,16 +319,18 @@ function syncEditorContent() {
 watch(
   () => projectStore.selectedChapterSeq,
   () => {
+    if (projectStore.currentStep !== 4) return;
     nextTick(() => {
       syncEditorContent();
     });
   },
 );
 
-// ── 监听当前章节内容外部更新 ──
+// ── 监听当前章节内容外部更新（跳过本画布输入引发的回写防光标跳回，且仅在步骤 4 激活时渲染）──
 watch(
   () => currentChapterText.value,
   () => {
+    if (isInternalEditing || projectStore.currentStep !== 4) return;
     nextTick(() => {
       syncEditorContent();
     });
@@ -375,20 +379,30 @@ watch(
 function onEditorInput(e: Event) {
   const target = e.target as HTMLElement | null;
   if (!target || !currentChapter.value) return;
+  // 若画布内仍残留未生成占位元素且用户开始键入，立即清除占位节点
+  const placeholder = target.querySelector(".unwritten-chapter-placeholder");
+  if (placeholder) {
+    placeholder.remove();
+  }
   const seq = currentChapter.value.seq;
+  const targetProject = projectStore.currentProject?.name;
   const md = htmlToMarkdown(target.innerHTML);
+  isInternalEditing = true;
   projectStore.chapters = {
     ...projectStore.chapters,
     [seq]: md,
   };
+  nextTick(() => {
+    isInternalEditing = false;
+  });
 
   if (saveDebounceTimers[seq]) {
     clearTimeout(saveDebounceTimers[seq]);
   }
   saveDebounceTimers[seq] = setTimeout(async () => {
-    if (engine.baseUrl) {
+    if (engine.baseUrl && projectStore.currentProject?.name === targetProject) {
       try {
-        await projectStore.saveChapter(engine.baseUrl, seq, md);
+        await projectStore.saveChapter(engine.baseUrl, seq, md, true);
       } catch {
         // non-fatal
       }
@@ -971,10 +985,14 @@ async function handleUndoRevision(seq?: number) {
   }
 }
 
-function copyCurrentChapterMarkdown() {
+async function copyCurrentChapterMarkdown() {
   if (navigator.clipboard && currentChapterText.value) {
-    navigator.clipboard.writeText(currentChapterText.value);
-    showMsg(`已复制第 ${projectStore.selectedChapterSeq} 章 Markdown 源码至剪贴板！`, "success");
+    try {
+      await navigator.clipboard.writeText(currentChapterText.value);
+      showMsg(`已复制第 ${projectStore.selectedChapterSeq} 章 Markdown 源码至剪贴板！`, "success");
+    } catch {
+      showMsg("复制到剪贴板失败，请手动选中复制", "error");
+    }
   }
 }
 

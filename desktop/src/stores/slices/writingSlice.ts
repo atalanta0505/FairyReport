@@ -23,7 +23,8 @@ export function createWritingSlice(state: ProjectStoreState) {
 
   let progressTimer: ReturnType<typeof setInterval> | null = null;
   let activeStopWriting: (() => void) | null = null;
-  const chapterDebounceTimers: Record<number, ReturnType<typeof setTimeout>> = {};
+  const chapterDebounceTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+  let localStorageThrottleTimer: ReturnType<typeof setTimeout> | null = null;
 
   function clearWritingTimer() {
     if (progressTimer) {
@@ -56,6 +57,11 @@ export function createWritingSlice(state: ProjectStoreState) {
       return {};
     }
 
+    // 正在流式写作时禁止重载覆盖正在生成的内存正文
+    if (currentWritingSeq.value !== null && targetName === currentProject.value?.name) {
+      return chapters.value;
+    }
+
     if (targetUrl) {
       try {
         const res = await engineApi.getProjectChapters(targetUrl, targetName);
@@ -65,8 +71,10 @@ export function createWritingSlice(state: ProjectStoreState) {
             const seq = Number(k);
             if (!isNaN(seq)) newChaps[seq] = v;
           }
-          chapters.value = newChaps;
-          chapterStatuses.value = deriveStatusesFromMap(newChaps);
+          if (currentProject.value?.name === targetName) {
+            chapters.value = newChaps;
+            chapterStatuses.value = deriveStatusesFromMap(newChaps);
+          }
           saveChaptersToLocal(targetName, newChaps);
           return newChaps;
         }
@@ -113,18 +121,26 @@ export function createWritingSlice(state: ProjectStoreState) {
     const doSave = async () => {
       try {
         await engineApi.saveProjectChapter(targetUrl, targetName, targetSeq, targetText);
-      } catch {
-        /* non-fatal */
+      } catch (e) {
+        error.value = `第 ${targetSeq} 章同步到后端失败（已保存在本地缓存）：${(e as Error).message}`;
       }
     };
 
+    const timerKey = `${targetName}:${targetSeq}`;
     if (immediate) {
+      if (chapterDebounceTimers[timerKey]) {
+        clearTimeout(chapterDebounceTimers[timerKey]);
+        delete chapterDebounceTimers[timerKey];
+      }
       await doSave();
     } else {
-      if (chapterDebounceTimers[targetSeq]) {
-        clearTimeout(chapterDebounceTimers[targetSeq]);
+      if (chapterDebounceTimers[timerKey]) {
+        clearTimeout(chapterDebounceTimers[timerKey]);
       }
-      chapterDebounceTimers[targetSeq] = setTimeout(doSave, 300);
+      chapterDebounceTimers[timerKey] = setTimeout(() => {
+        delete chapterDebounceTimers[timerKey];
+        void doSave();
+      }, 300);
     }
   }
 
@@ -180,14 +196,18 @@ export function createWritingSlice(state: ProjectStoreState) {
     }
     clearWritingTimer();
 
+    const previousText = chapters.value[seq] || "";
+    const previousStatus = chapterStatuses.value[seq] || (previousText.trim() ? "completed" : "idle");
+
     selectedChapterSeq.value = seq;
     currentWritingSeq.value = seq;
     chapterStatuses.value[seq] = "writing";
+    // 先把内存态置空用于流式渲染，但不立刻用空串覆盖 localStorage（防失败/中止丢原稿）
     chapters.value[seq] = "";
     writingProgress.value = {
       seq,
       stage: "rag",
-      message: "🔍 正在三源检索：工程底稿库 + 行业规程库 + 权威政务联网信息(.gov.cn)...",
+      message: "🔍 正在三源检索：工程底稿库 + 行业规程库...",
       elapsedSeconds: 0,
       thoughtText: "",
     };
@@ -198,10 +218,6 @@ export function createWritingSlice(state: ProjectStoreState) {
       }
     }, 1000);
 
-    if (targetName) {
-      saveChaptersToLocal(targetName, chapters.value);
-    }
-
     const predecessor_chapters: Record<string, string> = {};
     for (const [k, v] of Object.entries(chapters.value)) {
       const chSeq = Number(k);
@@ -209,6 +225,24 @@ export function createWritingSlice(state: ProjectStoreState) {
         predecessor_chapters[String(chSeq)] = v;
       }
     }
+
+    const flushLocalChaptersDebounced = () => {
+      if (!targetName) return;
+      if (localStorageThrottleTimer) return;
+      localStorageThrottleTimer = setTimeout(() => {
+        localStorageThrottleTimer = null;
+        if (currentProject.value?.name === targetName) {
+          saveChaptersToLocal(targetName, chapters.value);
+        }
+      }, 1500);
+    };
+
+    const clearLocalThrottle = () => {
+      if (localStorageThrottleTimer) {
+        clearTimeout(localStorageThrottleTimer);
+        localStorageThrottleTimer = null;
+      }
+    };
 
     return new Promise<void>((resolve, reject) => {
       const stop = engineApi.streamChapterWriting(
@@ -225,19 +259,24 @@ export function createWritingSlice(state: ProjectStoreState) {
           writing_hint: hint || "",
         },
         (chunk) => {
+          if (targetName && currentProject.value?.name !== targetName) return;
           const cur = chapters.value[seq] || "";
           chapters.value = { ...chapters.value, [seq]: cur + chunk };
-          if (targetName) {
-            saveChaptersToLocal(targetName, chapters.value);
-          }
+          flushLocalChaptersDebounced();
         },
         async () => {
           clearWritingTimer();
+          clearLocalThrottle();
           writingProgress.value = null;
-          chapterStatuses.value[seq] = "completed";
           currentWritingSeq.value = null;
           activeStopWriting = null;
 
+          if (targetName && currentProject.value?.name !== targetName) {
+            resolve();
+            return;
+          }
+
+          chapterStatuses.value[seq] = "completed";
           const rawText = chapters.value[seq] || "";
           const known = extractOutlineHeadings(outlineMd.value);
           const normalized = normalizeMarkdown(rawText, known);
@@ -247,18 +286,29 @@ export function createWritingSlice(state: ProjectStoreState) {
             saveChaptersToLocal(targetName, chapters.value);
             try {
               await engineApi.saveProjectChapter(baseUrl, targetName, seq, chapters.value[seq]);
-            } catch {
-              /* ignore */
+            } catch (e) {
+              error.value = `第 ${seq} 章保存至后端失败（已保存在本地缓存）：${(e as Error).message}`;
             }
           }
           resolve();
         },
         (err) => {
           clearWritingTimer();
+          clearLocalThrottle();
           writingProgress.value = null;
-          chapterStatuses.value[seq] = "error";
           currentWritingSeq.value = null;
           activeStopWriting = null;
+          // 发生错误且未产生有效新正文时自动回滚旧正文，防止原有章节丢失
+          const partial = (chapters.value[seq] || "").trim();
+          if (!partial && previousText.trim()) {
+            chapters.value = { ...chapters.value, [seq]: previousText };
+            chapterStatuses.value[seq] = previousStatus;
+          } else {
+            chapterStatuses.value[seq] = "error";
+            if (targetName && partial) {
+              saveChaptersToLocal(targetName, chapters.value);
+            }
+          }
           error.value = err.message;
           reject(err);
         },
@@ -279,9 +329,21 @@ export function createWritingSlice(state: ProjectStoreState) {
       activeStopWriting = () => {
         stop();
         clearWritingTimer();
+        clearLocalThrottle();
         writingProgress.value = null;
-        if (chapterStatuses.value[seq] === "writing") {
-          chapterStatuses.value[seq] = chapters.value[seq] ? "completed" : "idle";
+        const partial = (chapters.value[seq] || "").trim();
+        if (!partial && previousText.trim()) {
+          // 中止时尚未产出任何新文本：回滚原章节正文
+          chapters.value = { ...chapters.value, [seq]: previousText };
+          chapterStatuses.value[seq] = previousStatus;
+        } else {
+          if (chapterStatuses.value[seq] === "writing") {
+            chapterStatuses.value[seq] = partial ? "completed" : "idle";
+          }
+          if (targetName && partial) {
+            saveChaptersToLocal(targetName, chapters.value);
+            void engineApi.saveProjectChapter(baseUrl, targetName, seq, chapters.value[seq]).catch(() => {});
+          }
         }
         currentWritingSeq.value = null;
         activeStopWriting = null;

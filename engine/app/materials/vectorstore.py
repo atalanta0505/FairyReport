@@ -5,14 +5,17 @@ upsert 以 source_id 为键构建稳定 ID，保证幂等；delete_by_source 按
 """
 import gc
 import hashlib
+import ipaddress
 import logging
 import shutil
+import threading
 import time
 from pathlib import Path
 
 from ..config import settings
 
 _logger = logging.getLogger(__name__)
+_CACHE_LOCK = threading.RLock()
 
 
 def _require_chromadb():
@@ -28,10 +31,18 @@ def _require_chromadb():
     return chromadb
 
 
-def _sanitize_collection_name(name: str) -> str:
-    """ChromaDB collection 名规则：3-512 字符、[a-zA-Z0-9._-]、首尾为字母数字。
+def _is_ipv4_literal(name: str) -> bool:
+    try:
+        ipaddress.IPv4Address(name)
+        return True
+    except ValueError:
+        return False
 
-    非 ASCII、过短或首尾非法的名称哈希为 proj_<md5>（恒满足规则）。
+
+def _sanitize_collection_name(name: str) -> str:
+    """ChromaDB collection 名规则：3-512 字符、[a-zA-Z0-9._-]、首尾字母数字、禁止 '..' 与 IPv4。
+
+    不符合规则的名称统一哈希为 proj_<sha256[:16]>（恒满足规则）。
     """
     if (
         name.isascii()
@@ -39,25 +50,29 @@ def _sanitize_collection_name(name: str) -> str:
         and all(c.isalnum() or c in "._-" for c in name)
         and name[0].isalnum()
         and name[-1].isalnum()
+        and ".." not in name
+        and not _is_ipv4_literal(name)
     ):
         return name
-    return f"proj_{hashlib.md5(name.encode()).hexdigest()[:16]}"
+    return f"proj_{hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]}"
 
 
 class ProjectVectorStore:
-    """单个项目的向量库（单例缓存，避免重复初始化）。"""
+    """单个项目的向量库（线程安全单例缓存，按 (project_name, resolved_vector_dir) 隔离）。"""
 
-    _cache: dict[str, "ProjectVectorStore"] = {}
+    _cache: dict[tuple[str, str], "ProjectVectorStore"] = {}
 
     @classmethod
     def get(cls, project_name: str, vector_dir) -> "ProjectVectorStore":
         """获取或创建某项目的向量库实例。"""
-        key = project_name
-        if key in cls._cache:
-            return cls._cache[key]
-        inst = cls(project_name, str(vector_dir))
-        cls._cache[key] = inst
-        return inst
+        norm_dir = str(Path(vector_dir).resolve())
+        key = (project_name, norm_dir)
+        with _CACHE_LOCK:
+            if key in cls._cache:
+                return cls._cache[key]
+            inst = cls(project_name, norm_dir)
+            cls._cache[key] = inst
+            return inst
 
     def __init__(self, project_name: str, vector_dir: str) -> None:
         self.project_name = project_name
@@ -108,13 +123,17 @@ class ProjectVectorStore:
 
     def delete_by_source(self, source_id: str) -> None:
         """按 source_id 删除该项目所有向量。"""
-        try:
-            res = self.collection.get(where={"source_id": source_id})
-            ids_to_delete = res.get("ids", [])
-            if ids_to_delete:
-                self.collection.delete(ids=ids_to_delete)
-        except Exception as e:
-            _logger.warning("Failed to delete chunks of source '%s': %s", source_id, e)
+        res = self.collection.get(where={"source_id": source_id})
+        ids_to_delete = res.get("ids", [])
+        if ids_to_delete:
+            self.collection.delete(ids=ids_to_delete)
+
+    def delete_obsolete_chunks(self, source_id: str, keep_ids: set[str]) -> None:
+        """原子更新辅助：仅删除同一 source_id 下不在 keep_ids 中的旧切片。"""
+        res = self.collection.get(where={"source_id": source_id})
+        obsolete = [cid for cid in res.get("ids", []) if cid not in keep_ids]
+        if obsolete:
+            self.collection.delete(ids=obsolete)
 
     def count(self) -> int:
         try:
@@ -123,11 +142,16 @@ class ProjectVectorStore:
             return 0
 
     def close(self) -> None:
-        """关闭客户端释放文件句柄。"""
+        """关闭客户端释放文件句柄与 Windows SQLite/Chroma 锁。"""
         if hasattr(self, "client") and self.client is not None:
             try:
                 if hasattr(self.client, "close"):
                     self.client.close()
+            except Exception:
+                pass
+            try:
+                if hasattr(self.client, "_system") and self.client._system is not None:
+                    self.client._system.stop()
             except Exception:
                 pass
         if hasattr(self, "collection") and self.collection is not None:
@@ -145,10 +169,23 @@ class ProjectVectorStore:
 
     @classmethod
     def close_project(cls, project_name: str) -> None:
-        """关闭并清理某项目的缓存实例（释放 sqlite 文件锁）。"""
-        if project_name in cls._cache:
-            inst = cls._cache.pop(project_name)
-            inst.close()
+        """关闭并清理某项目（所有数据目录下）的缓存实例，释放文件锁。"""
+        with _CACHE_LOCK:
+            keys = [k for k in list(cls._cache.keys()) if (k[0] == project_name if isinstance(k, tuple) else k == project_name)]
+            for k in keys:
+                inst = cls._cache.pop(k, None)
+                if inst is not None:
+                    inst.close()
+            if keys:
+                gc.collect()
+
+    @classmethod
+    def close_all(cls) -> None:
+        """关闭并清空全部缓存向量库实例。"""
+        with _CACHE_LOCK:
+            for inst in list(cls._cache.values()):
+                inst.close()
+            cls._cache.clear()
             gc.collect()
 
 

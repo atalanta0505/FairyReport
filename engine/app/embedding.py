@@ -277,7 +277,12 @@ class FastEmbedEmbedder:
     def _ensure_model(self):
         if self._model is not None or self._fallback_model is not None:
             return
+        with _EMBEDDER_LOCK:
+            if self._model is not None or self._fallback_model is not None:
+                return
+            self._ensure_model_locked()
 
+    def _ensure_model_locked(self):
         preload_windows_ort_dlls()
 
         try:
@@ -336,15 +341,24 @@ class FastEmbedEmbedder:
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         self._ensure_model()
-        if self._fallback_model is not None:
-            return self._fallback_model.encode(texts)
+        fb = self._fallback_model
+        if fb is not None:
+            return fb.encode(texts)
+        model = self._model
+        if model is None:
+            self._ensure_model()
+            if self._fallback_model is not None:
+                return self._fallback_model.encode(texts)
+            model = self._model
         try:
-            return [list(map(float, e)) for e in self._model.embed(texts)]
+            return [list(map(float, e)) for e in model.embed(texts)]
         except Exception as exc:
             if self._allow_fallback and _is_ort_native_load_failure(exc):
-                self._model = None
-                self._activate_fallback(exc)
-                return self._fallback_model.encode(texts)
+                with _EMBEDDER_LOCK:
+                    self._model = None
+                    if self._fallback_model is None:
+                        self._activate_fallback(exc)
+                    return self._fallback_model.encode(texts)
             raise
 
 
@@ -365,7 +379,10 @@ class DeterministicStubEmbedder:
         return out
 
 
-# ── 默认嵌入器（懒加载），可被测试替换 ──
+# ── 默认嵌入器（懒加载，线程安全），可被测试替换 ──
+import threading as _threading
+
+_EMBEDDER_LOCK = _threading.RLock()
 _embedder: Embedder | None = None
 
 
@@ -373,11 +390,14 @@ def get_embedder() -> Embedder:
     """获取当前嵌入器（默认 FastEmbed，测试可替换）。"""
     global _embedder
     if _embedder is None:
-        _embedder = FastEmbedEmbedder()
+        with _EMBEDDER_LOCK:
+            if _embedder is None:
+                _embedder = FastEmbedEmbedder()
     return _embedder
 
 
 def set_embedder(embedder: Embedder | None) -> None:
     """注入/重置嵌入器（测试用）。传 None 恢复懒加载默认。"""
     global _embedder
-    _embedder = embedder
+    with _EMBEDDER_LOCK:
+        _embedder = embedder

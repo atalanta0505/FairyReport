@@ -91,29 +91,40 @@ export function createOutlineSlice(state: ProjectStoreState) {
     }
   }
 
-  async function saveOutline(baseUrl?: string, projectName?: string): Promise<void> {
+  async function saveOutline(
+    baseUrl?: string,
+    projectName?: string,
+    frozenPayload?: {
+      report_type: string;
+      outline_md: string;
+      chapters: { seq: number; title: string }[];
+      writing_order: number[];
+      writing_order_reason: string;
+      updated_at: string;
+    },
+  ): Promise<void> {
     const targetUrl = baseUrl || lastBaseUrl.value;
     if (targetUrl) lastBaseUrl.value = targetUrl;
     const targetName = projectName || currentProject.value?.name;
     if (!targetName) return;
 
-    const payload = {
+    const payload = frozenPayload || {
       report_type: reportType.value,
       outline_md: outlineMd.value,
-      chapters: outlineChapters.value,
-      writing_order: writingOrder.value,
+      chapters: [...outlineChapters.value],
+      writing_order: [...writingOrder.value],
       writing_order_reason: writingOrderReason.value,
       updated_at: new Date().toISOString(),
     };
 
     saveOutlineToLocal(targetName, payload);
-    saveWritingOrderToLocal(targetName, writingOrder.value, writingOrderReason.value);
+    saveWritingOrderToLocal(targetName, payload.writing_order, payload.writing_order_reason);
 
     if (targetUrl) {
       try {
         await engineApi.saveProjectOutline(targetUrl, targetName, payload);
-      } catch {
-        /* non-fatal */
+      } catch (e) {
+        error.value = `大纲同步到后端失败（已保存在本地缓存）：${(e as Error).message}`;
       }
     }
   }
@@ -122,19 +133,22 @@ export function createOutlineSlice(state: ProjectStoreState) {
     const targetName = projectName || currentProject.value?.name;
     if (!targetName) return;
 
-    saveOutlineToLocal(targetName, {
+    // 在触发时冻结快照，避免 300ms 内切换项目把新项目大纲误写进旧项目
+    const frozenPayload = {
       report_type: reportType.value,
       outline_md: outlineMd.value,
-      chapters: outlineChapters.value,
-      writing_order: writingOrder.value,
+      chapters: [...outlineChapters.value],
+      writing_order: [...writingOrder.value],
       writing_order_reason: writingOrderReason.value,
       updated_at: new Date().toISOString(),
-    });
-    saveWritingOrderToLocal(targetName, writingOrder.value, writingOrderReason.value);
+    };
+
+    saveOutlineToLocal(targetName, frozenPayload);
+    saveWritingOrderToLocal(targetName, frozenPayload.writing_order, frozenPayload.writing_order_reason);
 
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
-      saveOutline(baseUrl, targetName).catch(() => {});
+      saveOutline(baseUrl, targetName, frozenPayload).catch(() => {});
     }, delayMs);
   }
 

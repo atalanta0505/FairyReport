@@ -493,32 +493,53 @@ def _search_zero_key(query: str, timeout: float, max_results: int = 5) -> list[d
 # ═══════════════════════════════════════════════════════════════
 
 
+import threading as _threading
+import tempfile as _tempfile
+
+_WEB_REFS_LOCK = _threading.RLock()
+
+
 def save_project_web_refs(project_name: str, web_items: list[dict]):
-    """持久化保存项目检索到的网页引用（标题 -> URL 映射）。"""
+    """持久化保存项目检索到的网页引用（加锁 + 原子写盘，防并发截断）。"""
     if not project_name or not web_items:
         return
     try:
         from ..config import settings
         pdir = settings.project_dir(project_name)
-        pdir.mkdir(parents=True, exist_ok=True)
-        reg_file = pdir / "web_refs.json"
-        existing = {}
-        if reg_file.exists():
+        with _WEB_REFS_LOCK:
+            pdir.mkdir(parents=True, exist_ok=True)
+            reg_file = pdir / "web_refs.json"
+            existing = {}
+            if reg_file.exists():
+                try:
+                    with open(reg_file, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, dict):
+                            existing = loaded
+                except Exception as e:
+                    _logger.warning("读取既有 web_refs.json 异常，拒绝覆写以防丢数据: %s", e)
+                    return
+            for it in web_items:
+                title = clean_title(it.get("title", ""))
+                url = it.get("url", "").strip()
+                if title and url:
+                    existing[title] = url
+                    simp = to_simplified_chinese(title)
+                    if simp != title:
+                        existing[simp] = url
+            fd, tmp_name = _tempfile.mkstemp(prefix=".web_refs_", suffix=".tmp", dir=str(pdir))
             try:
-                with open(reg_file, "r", encoding="utf-8") as f:
-                    existing = json.load(f)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(existing, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_name, reg_file)
             except Exception:
-                existing = {}
-        for it in web_items:
-            title = clean_title(it.get("title", ""))
-            url = it.get("url", "").strip()
-            if title and url:
-                existing[title] = url
-                simp = to_simplified_chinese(title)
-                if simp != title:
-                    existing[simp] = url
-        with open(reg_file, "w", encoding="utf-8") as f:
-            json.dump(existing, f, ensure_ascii=False, indent=2)
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
     except Exception as e:
         _logger.warning("保存项目 web_refs 失败: %s", e)
 
@@ -530,9 +551,11 @@ def get_project_web_refs(project_name: str) -> dict[str, str]:
     try:
         from ..config import settings
         reg_file = settings.project_dir(project_name) / "web_refs.json"
-        if reg_file.exists():
-            with open(reg_file, "r", encoding="utf-8") as f:
-                return json.load(f)
+        with _WEB_REFS_LOCK:
+            if reg_file.exists():
+                with open(reg_file, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                    return loaded if isinstance(loaded, dict) else {}
     except Exception:
         pass
     return {}
