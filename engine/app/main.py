@@ -1,5 +1,5 @@
 """
-建设工程前期咨询智能分析与报告编制系统 — 本地服务引擎入口（仅绑定 127.0.0.1）。
+FairyReport 本地服务引擎入口（仅绑定 127.0.0.1）。
 
 运行（仓库根目录）：
     python -m engine.app.main
@@ -40,7 +40,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="建设工程前期咨询智能分析与报告编制系统引擎",
+    title="FairyReport Engine",
     version="1.7.0",
     lifespan=_lifespan,
 )
@@ -144,7 +144,7 @@ def main() -> None:
     import argparse
     import uvicorn
 
-    parser = argparse.ArgumentParser(description="建设工程前期咨询智能分析与报告编制系统本地引擎")
+    parser = argparse.ArgumentParser(description="FairyReport Local Engine")
     parser.add_argument(
         "--host",
         default=os.environ.get("FAIRYREPORT_HOST", settings.host),

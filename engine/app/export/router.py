@@ -284,7 +284,11 @@ def open_export_folder_endpoint(req: OpenExportFolderRequest = None):
             resolved_target = resolved
 
     # 无头与批处理运行防护：防止无人值守环境意外唤起系统资源管理器窗口
-    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("ENGCONSULT_NO_SHELL_OPEN"):
+    if (
+        os.environ.get("PYTEST_CURRENT_TEST")
+        or os.environ.get("FAIRYREPORT_NO_SHELL_OPEN")
+        or os.environ.get("ENGCONSULT_NO_SHELL_OPEN")
+    ):
         return {"path": str(resolved_target or exports_root), "skipped": True}
 
     if resolved_target is not None:

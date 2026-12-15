@@ -1,5 +1,5 @@
 """
-建设工程前期咨询智能分析与报告编制系统 — Markdown 至 Word (.docx) 出版级排版编译器。
+FairyReport — Markdown 至 Word (.docx) 出版级排版编译器。
 
 - 符合公文与出版级排版规范
 - 正文字体：仿宋 / Times New Roman，小四（12pt），1.35 倍行距，严格首行缩进 2 字符（24pt），两端对齐

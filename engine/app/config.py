@@ -1,5 +1,5 @@
 """
-建设工程前期咨询智能分析与报告编制系统 — 全局运行配置（pydantic-settings）。
+FairyReport — 全局运行配置（pydantic-settings）。
 
 优先级：系统环境变量 > .env > 默认值。ENGINE_DATA_DIR 默认 %LOCALAPPDATA%/EngConsultSystem。
 """

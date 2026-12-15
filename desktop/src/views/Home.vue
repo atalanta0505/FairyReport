@@ -134,8 +134,8 @@ function goToStep(stepNum: number) {
     <!-- 顶部主导航条 -->
     <header class="topbar">
       <div class="brand-area">
-        <span class="brand-logo">🏗️</span>
-        <span class="brand-title">建设工程前期咨询智能分析与报告编制系统</span>
+        <span class="brand-logo">🪄</span>
+        <span class="brand-title">FairyReport</span>
       </div>
 
       <!-- 5 步向导步骤条 -->

@@ -1,5 +1,5 @@
 """
-建设工程前期咨询智能分析与报告编制系统 — ORM 数据模型（Project / Material）。
+FairyReport — ORM 数据模型（Project / Material）。
 """
 from datetime import datetime
 
