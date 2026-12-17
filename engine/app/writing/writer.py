@@ -909,11 +909,16 @@ class ChapterWriter:
     def _build_expert_review_args(self, chapter_title: str, chapter_text: str,
                                    mode: str = "fast") -> tuple[str, str]:
         """构建专家审阅 prompt 与 system_prompt。"""
+        format_instruction = (
+            "请严格按照系统提示词规定的【校核结果】【原因说明】【校核详情】【修改建议】【需补充资料清单】格式输出技术审校结果。"
+            if mode == "technical"
+            else "请按要求进行专业诊断并严格输出规定的 JSON 结果。"
+        )
         prompt = (
             f"## 待审阅章节标题\n{chapter_title or '当前章节'}\n\n"
             f"## 待审阅正文内容\n{chapter_text}\n\n"
             f"{REASONING_CHINESE_DEFENSE_PROMPT}\n\n"
-            f"请按要求进行专业诊断并严格输出规定的 JSON 结果。"
+            f"{format_instruction}"
         )
         if mode == "fast":
             system = FAST_REVIEW_SYSTEM_PROMPT
@@ -1131,42 +1136,87 @@ def parse_tech_review_result(raw_output: str) -> dict:
 
     text = raw_output.strip()
 
-    # 1. 优先尝试 JSON 块解析（若模型以 JSON 响应）
+    # 1. 优先尝试 JSON 块解析（兼容英文键与中文字段键，以及 dict/list 值形态）
+    def _flatten_text_field(val) -> str:
+        if val is None:
+            return ""
+        if isinstance(val, list):
+            return "\n".join(str(x).strip() for x in val if str(x).strip())
+        if isinstance(val, dict):
+            return "\n".join(f"{k}：{v}" for k, v in val.items() if str(v).strip())
+        return str(val).strip()
+
+    def _flatten_gap_list(val) -> list[str]:
+        if isinstance(val, list):
+            return [str(x).strip() for x in val if str(x).strip()]
+        if isinstance(val, dict):
+            return [f"{k}：{v}" for k, v in val.items() if str(v).strip()]
+        if isinstance(val, str) and val.strip():
+            items = _CHECKLIST_ITEM_RE.findall(val)
+            return [item.strip() for item in items if item.strip()] or [val.strip()]
+        return []
+
     json_match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', text)
     json_cand = json_match.group(1).strip() if json_match else (text if text.startswith("{") and text.endswith("}") else "")
     if json_cand:
         try:
             obj = json.loads(json_cand)
-            if isinstance(obj, dict) and obj.get("status"):
-                st_raw = str(obj.get("status", "")).strip()
-                if "不通过" in st_raw or "未通过" in st_raw or "补充" in st_raw or "风险" in st_raw:
-                    result["status"] = "需补充"
-                elif "不适用" in st_raw:
-                    result["status"] = "不适用"
-                elif st_raw == "通过":
-                    result["status"] = "通过"
+            if isinstance(obj, dict):
+                st_val = (
+                    obj.get("status")
+                    or obj.get("校核结果")
+                    or obj.get("状态")
+                    or obj.get("结论")
+                    or obj.get("result")
+                    or ""
+                )
+                st_raw = str(st_val).strip()
+                if st_raw:
+                    if "不通过" in st_raw or "未通过" in st_raw or "补充" in st_raw or "风险" in st_raw:
+                        result["status"] = "需补充"
+                    elif "不适用" in st_raw:
+                        result["status"] = "不适用"
+                    elif st_raw == "通过":
+                        result["status"] = "通过"
                 if result["status"]:
-                    result["reason"] = str(obj.get("reason") or obj.get("summary") or "").strip()
-                    result["details"] = str(obj.get("details") or "").strip()
-                    sugg = obj.get("suggestions", "")
-                    result["suggestions"] = "\n".join(str(x) for x in sugg) if isinstance(sugg, list) else str(sugg).strip()
-                    gaps = obj.get("data_gap_checklist") or []
-                    if isinstance(gaps, list):
-                        result["data_gap_checklist"] = [str(x).strip() for x in gaps if str(x).strip()]
+                    result["reason"] = _flatten_text_field(
+                        obj.get("reason") or obj.get("summary") or obj.get("原因说明") or obj.get("原因") or ""
+                    )
+                    result["details"] = _flatten_text_field(
+                        obj.get("details") or obj.get("校核详情") or obj.get("详情") or ""
+                    )
+                    result["suggestions"] = _flatten_text_field(
+                        obj.get("suggestions") or obj.get("修改建议") or obj.get("建议") or ""
+                    )
+                    gaps_raw = (
+                        obj.get("data_gap_checklist")
+                        or obj.get("需补充资料清单")
+                        or obj.get("缺失资料清单")
+                        or obj.get("资料清单")
+                        or []
+                    )
+                    result["data_gap_checklist"] = _flatten_gap_list(gaps_raw)
+                    if result["status"] == "需补充" and not result["data_gap_checklist"]:
+                        result["parse_error"] = "Status is '需补充' but no data gap checklist found"
                     return result
         except Exception:
             pass
 
-    # 2. 匹配【校核结果】...（无冒号标准提示词格式）或 校核结果：...（冒号格式）；先检否定状态防“不通过”误判为“通过”
+    # 2. 匹配【校核结果】...（无冒号标准提示词格式）或 校核结果：...（兼容 Markdown 标题/加粗包装）
+    norm_text = re.sub(
+        r'(?m)^(?:#{1,6}\s*|\*{1,2})?(【[^】]+】)(?:\*{1,2})?(?:（[^）\n]*）|\([^)\n]*\))?(?:\*{1,2})?',
+        r'\1',
+        text,
+    )
     status_match = re.search(
         r'(?:【(?:状态|校核结果|结论)】|(?:状态|校核结果|结论)[：:])\s*(未通过|不通过|需补充|不适用|通过)',
-        text,
+        norm_text,
     )
     if status_match:
         st_val = status_match.group(1)
         result["status"] = "需补充" if st_val in ("未通过", "不通过") else st_val
     else:
-        head = text[:200]
+        head = norm_text[:200]
         if re.search(r'(?:未通过|不通过|需补充)', head):
             result["status"] = "需补充"
         elif "不适用" in head:
@@ -1179,13 +1229,13 @@ def parse_tech_review_result(raw_output: str) -> dict:
         result["status"] = "不适用"
         return result
 
-    reason_match = re.search(r'(?:【(?:原因说明|原因|问题)】|(?:原因说明|原因|问题)[：:])\s*(.+?)(?:\n\n|\n【|$)', text, re.DOTALL)
+    reason_match = re.search(r'(?:【(?:原因说明|原因|问题)】|(?:原因说明|原因|问题)[：:])\s*(.+?)(?:\n\n|\n【|$)', norm_text, re.DOTALL)
     if reason_match:
         result["reason"] = reason_match.group(1).strip()
 
     details_match = re.search(
         r'(?:【(?:校核详情|详情|详细|发现)】|(?:校核详情|详情|详细|发现)[：:])\s*(.+?)(?:\n\n|\n【|\n(?:修改建议|建议|资料|清单)|$)',
-        text,
+        norm_text,
         re.DOTALL,
     )
     if details_match:
@@ -1193,7 +1243,7 @@ def parse_tech_review_result(raw_output: str) -> dict:
 
     sugg_match = re.search(
         r'(?:【(?:修改建议|建议|改进建议)】|(?:修改建议|建议|改进建议)[：:])\s*(.+?)(?:\n\n|\n【|\n(?:资料|需补充资料|清单)|$)',
-        text,
+        norm_text,
         re.DOTALL,
     )
     if sugg_match:
@@ -1202,7 +1252,7 @@ def parse_tech_review_result(raw_output: str) -> dict:
     if result["status"] == "需补充":
         checklist_match = re.search(
             r'(?:【(?:需补充资料清单|缺失资料清单|资料清单|缺失资料|需补充资料)】|(?:需补充资料清单|缺失资料清单|资料清单|缺失资料|需补充资料)[：:])\s*(.+?)(?:\n\n|\n【|$)',
-            text,
+            norm_text,
             re.DOTALL,
         )
         if checklist_match:

@@ -110,13 +110,30 @@ def _find_context_and_section(content: str, start: int, end: int) -> tuple[str, 
     return section, f"...{snippet}..."
 
 
-def _determine_occ_tag_and_baseline(param_name: str, snippet: str, section: str) -> tuple[str, bool]:
+_SUB_BUILDING_PREFIX_RE = re.compile(
+    r'(?:厂房|车间|仓库|库房|检测中心|研发中心|办公楼|办公区|宿舍|食堂|站房|公辅|配套|实验室|综合楼|机房|地下|地上|单体|分项|生产区|辅助|其中|包括)[^，。；！？\n]{0,8}$'
+)
+
+
+def _determine_occ_tag_and_baseline(
+    param_name: str,
+    snippet: str,
+    section: str,
+    *,
+    match_text: str = "",
+    prefix_text: str = "",
+) -> tuple[str, bool]:
     """判断指标出现的业务上下文属性及是否属于本项目基准方案。"""
     combined = f"{section} {snippet}"
     if param_name == "总投资":
         if re.search(r'(?:储备|谋划|重点项目|产业集群|全县|全省|全市|园区整体|上级资金)[^。！？]*?(?:个以上|[0-9]+个|共[0-9]+项|总计)', snippet):
             return "地方储备库引用", False
         return "本项目估算", True
+    if param_name == "总建筑面积":
+        # 单体/分项建筑（如“数字化装配厂房建筑面积3.2万平方米”）仅作为分项明细展示，不与全项目“总建筑面积”互报冲突
+        if "总建筑面积" not in match_text and _SUB_BUILDING_PREFIX_RE.search(prefix_text):
+            return "单体/分项建筑面积", False
+        return "本项目总建面", True
     if "营业收入" in param_name:
         if any(k in combined for k in ["情景分析", "乐观情景", "悲观情景", "敏感性分析"]):
             if "乐观" in combined:
@@ -158,7 +175,14 @@ def extract_indicators_from_chapters(chapters: dict[str, str]) -> dict[str, list
                 try:
                     std_val = rule["unit_converter"](val_str, unit_str)
                     section, context_snip = _find_context_and_section(content, m.start(), m.end())
-                    tag, is_baseline = _determine_occ_tag_and_baseline(p_name, context_snip, section)
+                    prefix_text = content[max(0, m.start() - 16):m.start()]
+                    tag, is_baseline = _determine_occ_tag_and_baseline(
+                        p_name,
+                        context_snip,
+                        section,
+                        match_text=m.group(0),
+                        prefix_text=prefix_text,
+                    )
 
                     if p_name not in results:
                         results[p_name] = []

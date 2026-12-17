@@ -175,6 +175,38 @@ def test_review_parsers_fail_closed_and_support_bracket_format():
     assert len(r_tech["data_gap_checklist"]) == 2
     assert "待确认日处理量" in r_tech["data_gap_checklist"][0]
 
+    # 技术审阅 prompt 不应再与 TECH_REVIEW_SYSTEM_PROMPT 冲突（不再要求输出 JSON）
+    w = ChapterWriter(llm=None, report_type="可行性研究报告")
+    tech_prompt, _ = w._build_expert_review_args("第一章 概述", "正文内容", mode="technical")
+    assert "JSON" not in tech_prompt
+    assert "【校核结果】" in tech_prompt
+
+    # 技术审阅解析器兼容中文字段 JSON（BYOK 模型容错）与 Markdown 标题/括号装饰
+    tech_cn_json = (
+        '```json\n'
+        '{"校核结果": "需补充", "原因说明": "缺少主设备能耗参数", '
+        '"校核详情": ["路线完整性：缺少比选"], '
+        '"修改建议": ["补充单位能耗表"], '
+        '"需补充资料清单": {"项目规模": "明确年产能", "设备参数": "补充装机功率"}}\n'
+        '```'
+    )
+    r_cn = parse_tech_review_result(tech_cn_json)
+    assert r_cn["status"] == "需补充"
+    assert r_cn["parse_error"] is None
+    assert len(r_cn["data_gap_checklist"]) == 2
+    assert any("项目规模" in x for x in r_cn["data_gap_checklist"])
+
+    tech_md_decorated = (
+        "### 【校核结果】\n需补充\n\n"
+        "**【原因说明】**\n缺少工艺指标。\n\n"
+        "**【需补充资料清单】（仅当结果为\"需补充\"时输出）**\n"
+        "- 设备参数：主产线功率\n"
+    )
+    r_md = parse_tech_review_result(tech_md_decorated)
+    assert r_md["status"] == "需补充"
+    assert r_md["parse_error"] is None
+    assert len(r_md["data_gap_checklist"]) == 1
+
 
 def test_normalize_markdown_empty_table_cells_hyphen_headings_and_linear_perf():
     table_with_empty = (

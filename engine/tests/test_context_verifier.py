@@ -239,3 +239,30 @@ def test_indicator_conflict_grouping_description():
     assert "第 1 章、第 2 章提及为 5000万元" in c.description
     assert "第 5 章提及为 8000万元" in c.description
     assert "第 1 章提及为 5000万元，但第 2 章提及为 5000万元" not in c.description
+
+
+def test_sub_building_area_not_flagged_as_total_area_conflict():
+    """单体/分项建筑面积（如厂房建筑面积3.2万平方米）不应与全项目总建筑面积（4.8万平方米）误报跨章冲突。"""
+    chapters = {
+        "1": (
+            "项目总建筑面积4.8万平方米，其中数字化装配厂房建筑面积3.2万平方米，"
+            "研发检测中心建筑面积1.0万平方米，配套公辅设施建筑面积0.6万平方米。"
+        ),
+        "2": "经复核，本项目总建筑面积4.8万平方米，规划布局合理。",
+    }
+    extracted = extract_indicators_from_chapters(chapters)
+    items = verify_indicator_consistency(indicators=extracted)
+    conflicts = [x for x in items if x.status == "conflict"]
+    assert len(conflicts) == 0, f"分项建筑面积不应触发冲突: {conflicts}"
+
+    area_item = next(x for x in items if "总建筑面积" in x.title)
+    assert area_item.status == "pass"
+    assert any(row["tag"] == "单体/分项建筑面积" and row["is_baseline"] is False for row in area_item.details["table"])
+
+    # 真正的全项目总建筑面积跨章冲突仍须严格拦截
+    conflict_chapters = {
+        "1": "项目总建筑面积4.8万平方米。",
+        "2": "经修改，本项目总建筑面积6.5万平方米。",
+    }
+    c_items = verify_indicator_consistency(extract_indicators_from_chapters(conflict_chapters))
+    assert any(x.status == "conflict" and "总建筑面积" in x.title for x in c_items)
