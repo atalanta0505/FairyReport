@@ -111,3 +111,52 @@ def test_entrypoint_dispatch_preloads_ort_without_stdout_pollution(monkeypatch, 
 
     assert len(preload_calls) == 1
     assert capsys.readouterr().out == ""
+
+
+def test_stage_clean_fastembed_model_excludes_hf_cache_subdirs(tmp_path: Path):
+    import importlib.util
+    import pytest
+
+    spec = importlib.util.spec_from_file_location(
+        "pack_portable",
+        Path(__file__).resolve().parents[2] / "scripts" / "pack_portable.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    src = tmp_path / "src_models"
+    src.mkdir()
+    for name in (
+        "model_optimized.onnx",
+        "config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+    ):
+        (src / name).write_bytes(b"ok-" + name.encode("utf-8"))
+
+    # 模拟 HuggingFace 嵌套缓存冗余目录（blobs / snapshots / .locks）
+    blob_dir = src / "models--qdrant--mini" / "blobs"
+    blob_dir.mkdir(parents=True)
+    (blob_dir / "huge_duplicate_blob").write_bytes(b"X" * 1024 * 1024)
+    (src / "extra_junk.bin").write_bytes(b"junk")
+
+    dst = tmp_path / "dst_models"
+    mb = mod.stage_clean_fastembed_model(str(src), str(dst))
+
+    assert mb < 0.01
+    copied = sorted(p.name for p in dst.iterdir())
+    assert copied == [
+        "config.json",
+        "model_optimized.onnx",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+    ]
+    assert not any(p.is_dir() for p in dst.iterdir())
+
+    # 缺失必需文件时严格报错
+    (src / "tokenizer.json").unlink()
+    with pytest.raises(RuntimeError, match="缺少必需文件"):
+        mod.stage_clean_fastembed_model(str(src), str(tmp_path / "dst_missing"))

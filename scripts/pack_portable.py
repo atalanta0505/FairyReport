@@ -11,6 +11,41 @@ import time
 import zipfile
 
 
+_REQUIRED_MODEL_FILES = (
+    "model_optimized.onnx",
+    "config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+)
+_OPTIONAL_MODEL_FILES = (
+    "sentencepiece.bpe.model",
+    "vocab.txt",
+    "ort_config.json",
+)
+_MAX_PORTABLE_ZIP_MB = 520.0
+
+
+def stage_clean_fastembed_model(model_src: str, model_dst: str) -> float:
+    """仅拷贝必需的平铺离线向量模型文件，严格剔除 HuggingFace blobs/snapshots 等冗余缓存子目录。"""
+    missing = [
+        name for name in _REQUIRED_MODEL_FILES
+        if not os.path.isfile(os.path.join(model_src, name))
+    ]
+    if missing:
+        raise RuntimeError(
+            f"离线向量模型目录 {model_src} 缺少必需文件：{', '.join(missing)}"
+        )
+    os.makedirs(model_dst, exist_ok=True)
+    total_bytes = 0
+    for name in (*_REQUIRED_MODEL_FILES, *_OPTIONAL_MODEL_FILES):
+        src_path = os.path.join(model_src, name)
+        if os.path.isfile(src_path):
+            shutil.copy2(src_path, os.path.join(model_dst, name))
+            total_bytes += os.path.getsize(src_path)
+    return total_bytes / (1024 * 1024)
+
+
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -98,16 +133,15 @@ def main():
     if not os.path.exists(desktop_exe) or os.path.getsize(desktop_exe) < 1 * 1024 * 1024:
         raise RuntimeError("FairyReport.exe 不存在或体积异常 (< 1MB)，请先编译 Tauri Release！")
 
-    # 拷贝离线快速向量模型 data/fastembed_models，确保接收方 100% 离线秒级向量化
+    # 仅拷贝纯净平铺的离线向量模型文件，杜绝 HuggingFace blobs/snapshots 重复缓存打入便携包
     model_src = os.path.join(repo_root, "data", "fastembed_models")
     onnx_file = os.path.join(model_src, "model_optimized.onnx")
     if os.path.exists(onnx_file):
-        print("  拷贝离线向量嵌入模型 data/fastembed_models/ ...")
-        shutil.copytree(
+        model_mb = stage_clean_fastembed_model(
             model_src,
             os.path.join(stage_dir, "data", "fastembed_models"),
-            dirs_exist_ok=True,
         )
+        print(f"  已拷贝纯净离线向量模型 data/fastembed_models/（{model_mb:.1f} MB，不含冗余缓存）")
     elif not args.allow_no_model:
         raise RuntimeError(
             f"缺少离线向量模型 {onnx_file}！请先下载或缓存离线 fastembed 模型，或显式传入 --allow-no-model。"
@@ -216,8 +250,9 @@ def main():
         os.remove(zip_path)
         
     print(f"开始压缩至 {zip_path}...")
-    # 使用 ZIP_DEFLATED 压缩（压缩级别 1 追求最快速度）
-    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+    # 对可压缩资产使用 DEFLATE 级别 6（model_optimized.onnx 可再省 ~30MB），
+    # 对内部已高压缩的 PyInstaller onefile 引擎使用 ZIP_STORED 避免反向膨胀（省 ~7MB）
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for root, dirs, files in os.walk(stage_dir):
             for d in dirs:
                 dir_full = os.path.join(root, d)
@@ -226,10 +261,18 @@ def main():
             for file in files:
                 full_path = os.path.join(root, file)
                 rel_path = os.path.relpath(full_path, dist_dir).replace("\\", "/")
-                zf.write(full_path, rel_path)
-                
+                if file.lower() == "fairyreport-engine.exe":
+                    zf.write(full_path, rel_path, compress_type=zipfile.ZIP_STORED)
+                else:
+                    zf.write(full_path, rel_path, compress_type=zipfile.ZIP_DEFLATED)
+
     shutil.rmtree(stage_dir, ignore_errors=True)
     size_mb = os.path.getsize(zip_path) / (1024 * 1024)
+    if size_mb > _MAX_PORTABLE_ZIP_MB:
+        raise RuntimeError(
+            f"便携包体积异常膨胀（{size_mb:.1f} MB > 上限 {_MAX_PORTABLE_ZIP_MB:.0f} MB），"
+            "请检查是否混入重复模型缓存或构建垃圾！"
+        )
     digest = sha256_file(zip_path)
     checksum_path = os.path.join(dist_dir, "SHA256SUMS.txt")
     with open(checksum_path, "w", encoding="utf-8") as cf:
