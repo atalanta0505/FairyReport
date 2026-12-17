@@ -30,7 +30,7 @@ export interface EngineHandle {
   stop: () => Promise<void>;
 }
 
-export const ENGINE_HEALTH_MAX_ATTEMPTS = 60;
+export const ENGINE_HEALTH_MAX_ATTEMPTS = 120;
 export const ENGINE_HEALTH_INTERVAL_MS = 500;
 
 /** 选空闲端口（默认：Rust 命令 pick_free_port，绑定 127.0.0.1:0 取系统分配端口）。 */
@@ -139,7 +139,12 @@ export async function pollHealth(
           }
         }
       }
-    } catch {
+    } catch (err) {
+      const msg = typeof err === "string" ? err : (err as Error)?.message || "";
+      // 若宿主明确报告引擎子进程已提前崩溃退出，立即失败透传日志路径，避免空等超时
+      if (msg.includes("提前退出")) {
+        throw new Error(msg);
+      }
       /* 引擎尚未就绪，重试 */
     }
     await sleep(ENGINE_HEALTH_INTERVAL_MS);

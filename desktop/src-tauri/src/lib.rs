@@ -390,13 +390,60 @@ fn log_from_js(msg: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 检查指定端口上的引擎是否健康就绪（检测托管子进程早退 + 校验 ENGINE_INSTANCE_NONCE 防端口抢占伪装）
-#[tauri::command]
-fn check_engine_health(port: u16) -> Result<bool, String> {
+/// 对本机指定端口执行原始 HTTP/1.1 `/health` 探测，完整读取全部响应字节（兼容 uvicorn 分包先发头、后发体）。
+fn probe_health_http(port: u16, expected_nonce: Option<&str>) -> Result<bool, String> {
     use std::io::Read;
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
 
+    let addr: SocketAddr = match format!("127.0.0.1:{}", port).parse() {
+        Ok(a) => a,
+        Err(e) => return Err(format!("地址解析失败: {}", e)),
+    };
+
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+        Ok(s) => s,
+        Err(_) => return Ok(false),
+    };
+
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+    let req = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        port
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return Ok(false);
+    }
+
+    // Connection: close 下读到 EOF（上限 16 KB），确保拿到 uvicorn 第二包发出的 JSON body
+    let mut buf = Vec::with_capacity(1024);
+    let _ = stream.take(16 * 1024).read_to_end(&mut buf);
+    if buf.is_empty() {
+        return Ok(false);
+    }
+
+    let resp = String::from_utf8_lossy(&buf);
+    let status_ok = resp.contains("200 OK")
+        && (resp.contains("\"status\":\"ok\"") || resp.contains("\"status\": \"ok\""));
+    if !status_ok {
+        return Ok(false);
+    }
+    if let Some(nonce) = expected_nonce {
+        if !nonce.is_empty() && !resp.contains(nonce) {
+            log_debug(&format!(
+                "[check_engine_health] port {} /health nonce mismatch; ignoring foreign service",
+                port
+            ));
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// 检查指定端口上的引擎是否健康就绪（检测托管子进程早退 + 校验 ENGINE_INSTANCE_NONCE 防端口抢占伪装）
+#[tauri::command]
+fn check_engine_health(port: u16) -> Result<bool, String> {
     // 1. 若有本宿主派生的托管子进程，先确认其未提前崩溃退出
     let has_managed_child = if let Ok(mut lock) = LOCAL_ENGINE_PROCESS.lock() {
         if let Some(child) = lock.as_mut() {
@@ -420,52 +467,19 @@ fn check_engine_health(port: u16) -> Result<bool, String> {
         false
     };
 
-    let addr: SocketAddr = match format!("127.0.0.1:{}", port).parse() {
-        Ok(a) => a,
-        Err(e) => return Err(format!("地址解析失败: {}", e)),
+    let expected_nonce = if has_managed_child {
+        Some(current_engine_nonce())
+    } else {
+        None
     };
-
-    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
-        Ok(s) => s,
-        Err(_) => return Ok(false),
-    };
-
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
-    let req = format!(
-        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
-        port
-    );
-    if stream.write_all(req.as_bytes()).is_err() {
-        return Ok(false);
+    let ok = probe_health_http(port, expected_nonce)?;
+    if ok {
+        log_debug(&format!(
+            "[check_engine_health] port {} is ready (verified)",
+            port
+        ));
     }
-
-    let mut buf = [0u8; 1024];
-    match stream.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            let resp = String::from_utf8_lossy(&buf[..n]);
-            let status_ok = resp.contains("200 OK")
-                && (resp.contains("\"status\":\"ok\"") || resp.contains("\"status\": \"ok\""));
-            if !status_ok {
-                return Ok(false);
-            }
-            if has_managed_child {
-                let expected_nonce = current_engine_nonce();
-                if !resp.contains(expected_nonce) {
-                    log_debug(&format!(
-                        "[check_engine_health] port {} /health nonce mismatch; ignoring foreign service",
-                        port
-                    ));
-                    return Ok(false);
-                }
-            }
-            log_debug(&format!(
-                "[check_engine_health] port {} is ready (verified)",
-                port
-            ));
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
+    Ok(ok)
 }
 
 /// 数据目录：优先检测是否为便携绿色模式（exe 同级存在 .portable 标记或 data 目录），否则使用 %LOCALAPPDATA%/EngConsultSystem。
@@ -917,5 +931,38 @@ mod tests {
         assert_eq!(dir, portable_data);
         let _ = fs::remove_file(&portable_flag);
         let _ = fs::remove_dir_all(&portable_data);
+    }
+
+    #[test]
+    fn test_probe_health_handles_split_tcp_packets_and_verifies_nonce() {
+        use std::io::Read;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().unwrap().port();
+
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((mut conn, _)) = listener.accept() {
+                    let mut req_buf = [0u8; 256];
+                    let _ = conn.read(&mut req_buf);
+                    // 模拟 uvicorn / h11 分包发送：第 1 包仅响应头，第 2 包发送 JSON body
+                    let body = r#"{"status":"ok","host":"127.0.0.1","nonce":"nonce-split-ok"}"#;
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = conn.write_all(header.as_bytes());
+                    let _ = conn.flush();
+                    std::thread::sleep(Duration::from_millis(15));
+                    let _ = conn.write_all(body.as_bytes());
+                    let _ = conn.flush();
+                }
+            }
+        });
+
+        assert_eq!(probe_health_http(port, Some("nonce-split-ok")), Ok(true));
+        assert_eq!(probe_health_http(port, Some("wrong-nonce")), Ok(false));
+        server.join().expect("mock server thread finished");
     }
 }

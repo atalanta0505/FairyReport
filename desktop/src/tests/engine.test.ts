@@ -75,6 +75,18 @@ describe("pollHealth", () => {
     await pollHealth("http://127.0.0.1:8001", { fetcher });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  it("子进程提前退出错误立即终止轮询并透传真实诊断原因", async () => {
+    const fetcher = vi
+      .fn()
+      .mockRejectedValue(new Error("本地计算引擎启动后提前退出（exit code: 1），请查看 data/engine-stderr.log 排查原因"));
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      pollHealth("http://127.0.0.1:8001", { fetcher, sleep, maxAttempts: 10 }),
+    ).rejects.toThrow("本地计算引擎启动后提前退出");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
 });
 
 describe("startEngine", () => {
