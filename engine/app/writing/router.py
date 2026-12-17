@@ -65,6 +65,7 @@ from .refs import build_chapter_ref_section, extract_chapter_refs, strip_fabrica
 from .templates_loader import TemplatesNotInstalled
 from .writer import (
     ChapterWriter,
+    clean_revised_paragraph,
     normalize_chapter_markdown,
     _extract_chapter_skeleton,
     parse_expert_review_result,
@@ -776,7 +777,7 @@ def _stream_revise_paragraph(writer: ChapterWriter, llm: LLMClient, req: ReviseP
         yield from _stream_llm_with_buffer(llm, messages, temperature=0.3, raw_acc=raw_parts)
         raw_buffer = "".join(raw_parts)
 
-        yield _sse_json({"type": "done", "revised_paragraph": raw_buffer.strip()})
+        yield _sse_json({"type": "done", "revised_paragraph": clean_revised_paragraph(raw_buffer)})
         yield "data: [DONE]\n\n"
 
     return _guard_sse(_inner())

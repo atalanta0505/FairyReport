@@ -30,6 +30,7 @@ from engine.app.writing.refs import _extract_url_for_label, global_assign_ref_nu
 from engine.app.writing.web_search import is_authoritative_domain, is_authoritative_url
 from engine.app.writing.writer import (
     ChapterWriter,
+    clean_revised_paragraph,
     normalize_chapter_markdown,
     parse_expert_review_result,
     parse_tech_review_result,
@@ -206,6 +207,11 @@ def test_review_parsers_fail_closed_and_support_bracket_format():
     assert r_md["status"] == "需补充"
     assert r_md["parse_error"] is None
     assert len(r_md["data_gap_checklist"]) == 1
+
+    # 局部段落修订清理大模型偶发回显的提示词标题外壳，同时保留合法业务小节标题
+    assert clean_revised_paragraph("## 待修改段落原文\n经核查总投资 12000 万元。") == "经核查总投资 12000 万元。"
+    assert clean_revised_paragraph("```markdown\n## 修改后段落\n\n正文内容。\n```") == "正文内容。"
+    assert clean_revised_paragraph("## 1.1 项目背景\n\n合法小节正文。") == "## 1.1 项目背景\n\n合法小节正文。"
 
 
 def test_normalize_markdown_empty_table_cells_hyphen_headings_and_linear_perf():

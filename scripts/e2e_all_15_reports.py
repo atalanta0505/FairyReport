@@ -1289,6 +1289,7 @@ def run_single_report_e2e(
             assert p_done and p_done.get("revised_paragraph"), "段落修订未返回 revised_paragraph"
             revised_para = str(p_done["revised_paragraph"]).strip()
             norm_rev = revised_para.replace(",", "")
+            assert "待修改段落" not in revised_para, f"局部修订泄露提示词标题外壳: {revised_para}"
             assert "10500" not in norm_rev, f"局部修订未能消除错误数值 10500: {revised_para}"
             assert ("12000" in norm_rev) or ("1.2" in norm_rev), (
                 f"局部修订后缺少正确总投资数值 (12000/1.2亿): {revised_para}"

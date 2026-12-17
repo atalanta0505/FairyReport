@@ -143,6 +143,25 @@ def _build_writing_system_prompt(report_type: str = "",
     return base + "\n" + rules
 
 
+_REVISED_PARA_ECHO_RE = re.compile(
+    r'^(?:#{1,6}\s*(?:待修改段落原文|待修改段落|修改后(?:的)?段落|修订后(?:的)?段落|修正后(?:的)?段落)\s*\n+'
+    r'|(?:修改后(?:的)?段落|修订后(?:的)?段落|待修改段落原文)[：:]\s*\n*)+',
+    re.IGNORECASE,
+)
+
+
+def clean_revised_paragraph(text: str) -> str:
+    """清理单段落修订时大模型偶发回显的提示词外壳（如 `## 待修改段落原文` 或外层 ```markdown 围栏），保留正文与合法标题。"""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    fence_m = re.match(r'^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$', s, re.IGNORECASE)
+    if fence_m:
+        s = fence_m.group(1).strip()
+    s = _REVISED_PARA_ECHO_RE.sub("", s).strip()
+    return s
+
+
 def _count_chinese_chars(text: str) -> int:
     """统计有效字符（中文 + 全角标点 + CJK 空格）。"""
     return len(re.findall(r'[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]', text))
@@ -851,7 +870,7 @@ class ChapterWriter:
                             frequency_penalty=FREQUENCY_PENALTY,
                             presence_penalty=PRESENCE_PENALTY,
                             top_p=TOP_P)
-        return res.strip()
+        return clean_revised_paragraph(res)
 
     def _build_paragraph_modify_args(self, paragraph_content: str, instruction: str,
                                      chapter_title: str = "", topic: str = "",
