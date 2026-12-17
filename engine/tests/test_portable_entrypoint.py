@@ -160,3 +160,32 @@ def test_stage_clean_fastembed_model_excludes_hf_cache_subdirs(tmp_path: Path):
     (src / "tokenizer.json").unlink()
     with pytest.raises(RuntimeError, match="缺少必需文件"):
         mod.stage_clean_fastembed_model(str(src), str(tmp_path / "dst_missing"))
+
+
+def test_stage_offline_model_script_extracts_flat_files_and_purges_temp_cache(tmp_path: Path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "stage_offline_model",
+        Path(__file__).resolve().parents[2] / "scripts" / "stage_offline_model.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    def _fake_download(_model_name: str, cache_dir: str):
+        base = Path(cache_dir) / "models--qdrant--mini"
+        snap = base / "snapshots" / "rev123"
+        blobs = base / "blobs"
+        snap.mkdir(parents=True)
+        blobs.mkdir(parents=True)
+        (blobs / "dup_blob").write_bytes(b"B" * 2048)
+        for name in mod.REQUIRED_MODEL_FILES:
+            (snap / name).write_bytes(b"clean-" + name.encode("utf-8"))
+
+    target_dir = tmp_path / "data" / "fastembed_models"
+    total_mb = mod.stage_offline_model(target_dir, download_fn=_fake_download)
+
+    assert total_mb < 0.01
+    assert sorted(p.name for p in target_dir.iterdir()) == sorted(mod.REQUIRED_MODEL_FILES)
+    assert not any(p.is_dir() for p in target_dir.iterdir())

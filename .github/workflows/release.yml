@@ -103,41 +103,7 @@ jobs:
           key: fastembed-paraphrase-multilingual-MiniLM-L12-v2-v2-clean
 
       - name: Ensure offline fastembed model is staged (clean flat files only)
-        shell: pwsh
-        run: |
-          $modelDir = "data/fastembed_models"
-          $required = @("model_optimized.onnx", "config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")
-          $allPresent = ($required | Where-Object { -not (Test-Path (Join-Path $modelDir $_)) }).Count -eq 0
-          if (-not $allPresent) {
-            $tmpCache = Join-Path $env:RUNNER_TEMP "fastembed-download-cache"
-            if (Test-Path $tmpCache) { Remove-Item -Recurse -Force $tmpCache }
-            New-Item -ItemType Directory -Force -Path $tmpCache | Out-Null
-            python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir=r'$tmpCache')"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-            $onnx = Get-ChildItem -Path $tmpCache -Recurse -File -Filter "model_optimized.onnx" | Select-Object -First 1
-            if (-not $onnx) { throw "model_optimized.onnx not found in fastembed download cache" }
-
-            if (Test-Path $modelDir) { Remove-Item -Recurse -Force $modelDir }
-            New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
-            foreach ($name in $required) {
-              $src = Join-Path $onnx.DirectoryName $name
-              if (-not (Test-Path $src)) { throw "Missing required model file: $src" }
-              Copy-Item -LiteralPath $src -Destination (Join-Path $modelDir $name) -Force
-            }
-            Remove-Item -Recurse -Force $tmpCache
-          }
-          # 严格校验不存在任何嵌套缓存子目录（blobs/snapshots/models--*）与体积上限（< 280 MB）
-          $subdirs = Get-ChildItem -Path $modelDir -Directory
-          if ($subdirs.Count -gt 0) {
-            throw "Unexpected subdirectories inside $modelDir: $($subdirs.Name -join ', ')"
-          }
-          $files = Get-ChildItem -Path $modelDir -File
-          $totalMb = [math]::Round(($files | Measure-Object -Property Length -Sum).Sum / 1MB, 2)
-          Write-Host "Staged clean offline model ($totalMb MB): $($files.Name -join ', ')"
-          if ($totalMb -gt 280) {
-            throw "Offline model directory too large ($totalMb MB > 280 MB); duplicate cache detected!"
-          }
+        run: python scripts/stage_offline_model.py
 
       - name: Build standalone Python engine (sidecar)
         run: python scripts/build_engine.py
