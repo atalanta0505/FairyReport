@@ -187,4 +187,32 @@ describe("Vue DOM 组件集成测试 (happy-dom + @vue/test-utils)", () => {
     await flushPromises();
     expect(wrapper.text()).not.toContain("项目甲自洽性通过");
   });
+
+  it("common.css：Step3/Step4 头部容器具备 border-box、minmax(0, 1fr) 与 flex-wrap，防止右侧操作按钮被边框裁切", async () => {
+    const fsSpec = "node:fs";
+    const pathSpec = "node:path";
+    const fs = (await import(/* @vite-ignore */ fsSpec)) as {
+      readFileSync: (p: string, enc: string) => string;
+    };
+    const path = (await import(/* @vite-ignore */ pathSpec)) as {
+      resolve: (...segs: string[]) => string;
+    };
+    const proc = (globalThis as unknown as { process: { cwd: () => string } }).process;
+    const css = fs.readFileSync(path.resolve(proc.cwd(), "src/styles/common.css"), "utf-8");
+
+    const ruleBody = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = css.match(new RegExp(`^${escaped}\\s*\\{([\\s\\S]*?)\\}`, "m"));
+      return m ? m[1] : "";
+    };
+
+    expect(ruleBody(".card-header")).toContain("box-sizing: border-box");
+    expect(ruleBody(".btn")).toContain("box-sizing: border-box");
+    expect(ruleBody(".writing-layout")).toContain("minmax(0, 1fr)");
+    expect(ruleBody(".sidebar-header")).toContain("box-sizing: border-box");
+    expect(ruleBody(".editor-header")).toContain("box-sizing: border-box");
+    expect(ruleBody(".editor-header")).toContain("flex-wrap: wrap");
+    expect(ruleBody(".editor-actions")).toContain("flex-wrap: wrap");
+    expect(ruleBody(".editor-actions")).toContain("max-width: 100%");
+  });
 });
